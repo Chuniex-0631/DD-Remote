@@ -17,6 +17,8 @@
 ![Host](https://img.shields.io/badge/host-Android_13%2B-22A06B?style=flat-square)
 ![Controller](https://img.shields.io/badge/controller-macOS_%C2%B7_Windows_%C2%B7_Linux_%C2%B7_Android_%C2%B7_iOS-16181D?style=flat-square)
 
+**简体中文** · [English](docs/readme/README.en.md) · [日本語](docs/readme/README.ja.md) · [한국어](docs/readme/README.ko.md) · [Español](docs/readme/README.es.md) · [Deutsch](docs/readme/README.de.md) · [Français](docs/readme/README.fr.md) · [हिन्दी](docs/readme/README.hi.md) · [Bahasa Indonesia](docs/readme/README.id.md) · [Português (Brasil)](docs/readme/README.pt-BR.md) · [Русский](docs/readme/README.ru.md)
+
 <br />
 
 <img src="assets/images/host-home.zh.png" width="250" alt="Android 被控端" />&nbsp;&nbsp;&nbsp;&nbsp;<img src="assets/images/controller-home.zh.png" width="250" alt="控制端里的虚拟桌面" />
