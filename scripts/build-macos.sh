@@ -41,6 +41,12 @@ case "$identity" in
     codesign --force --sign - "$app/Contents/MacOS/ddremote-core" >/dev/null
     codesign --force --sign - --entitlements "$root/controller/macos/Camera.entitlements" "$app" >/dev/null
     ;;
+  ybblab)
+    : "${DDREMOTE_DESKTOP_SELF_SIGNED_CERT:?Set the ybblab signing certificate}"
+    codesign --force --options runtime --timestamp=none --sign "$identity" "$app/Contents/MacOS/ddremote-core"
+    codesign --force --options runtime --timestamp=none --sign "$identity" --entitlements "$root/controller/macos/Camera.entitlements" "$app"
+    codesign --verify --deep --strict "$app"
+    ;;
   "Developer ID Application:"*)
     codesign --force --options runtime --timestamp --sign "$identity" "$app/Contents/MacOS/ddremote-core"
     codesign --force --options runtime --timestamp --sign "$identity" --entitlements "$root/controller/macos/Camera.entitlements" "$app"

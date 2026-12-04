@@ -77,7 +77,10 @@ macos() {
   image="$out/DD-Remote-Controller-$version-macos-universal.dmg"
   hdiutil create -quiet -volname "DD-Remote" -srcfolder "$stage" -format UDZO "$image"
   rm -rf "$stage"
-  if [ -n "${DDREMOTE_MACOS_IDENTITY:-}" ]; then
+  if [ "${DDREMOTE_MACOS_IDENTITY:-}" = ybblab ]; then
+    codesign --timestamp=none --sign "$DDREMOTE_MACOS_IDENTITY" "$image"
+    codesign --verify --strict "$image"
+  elif [ -n "${DDREMOTE_MACOS_IDENTITY:-}" ]; then
     : "${DDREMOTE_MACOS_NOTARY_KEY:?Set the Apple notary API key file}"
     : "${DDREMOTE_MACOS_NOTARY_KEY_ID:?Set the Apple notary API key ID}"
     : "${DDREMOTE_MACOS_NOTARY_ISSUER:?Set the Apple notary API issuer ID}"
