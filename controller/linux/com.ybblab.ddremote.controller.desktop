@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=DD-Remote
+Name[zh_CN]=DD远程
+Comment=Use the apps on your own Android device
+Comment[zh_CN]=在别的设备上使用自己安卓手机里的应用
+Exec=@EXEC@
+Icon=com.ybblab.ddremote.controller
+Categories=Network;RemoteAccess;
+StartupWMClass=com.ybblab.ddremote.controller
+Terminal=false

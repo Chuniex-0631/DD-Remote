@@ -1,0 +1,44 @@
+# Gradle / build output
+.gradle/
+.kotlin/
+.cxx/
+build/
+**/build/
+!host/android/gradle/wrapper/gradle-wrapper.jar
+
+# Local configuration and signing material
+local.properties
+.env
+*.keystore
+*.jks
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+*.p8
+*.p12
+*.pfx
+
+# IDE / OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Build outputs and device captures
+*.apk
+*.aab
+*.ipa
+*.dmg
+*.exe
+*.msi
+*.log
+/dist/
+
+# Embedded Tailscale helper, built by scripts/build-tsnet.sh
+/host/android/app/src/main/jniLibs/*/libtsnet.so
+/controller/core/shell/ui.css
+/controller/core/shell/logo.svg
+
+# Wrangler local state
+.wrangler/

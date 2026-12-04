@@ -1,0 +1,3 @@
+<resources>
+    <style name="Theme.DDRemote" parent="android:Theme.Material.Light.NoActionBar" />
+</resources>

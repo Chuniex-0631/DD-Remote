@@ -1,0 +1,1376 @@
+// SPDX-FileCopyrightText: 2026 ybblab
+// SPDX-License-Identifier: Apache-2.0
+
+package com.ybblab.ddremote.engine;
+
+import com.ybblab.ddremote.RemoteInputMethod;
+
+import android.app.ActivityManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.PixelFormat;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.media.Image;
+import android.media.ImageReader;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.IBinder;
+import android.os.SystemClock;
+import android.util.Log;
+import android.view.Display;
+import android.view.InputDevice;
+import android.view.InputEvent;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.Surface;
+
+import java.io.ByteArrayOutputStream;
+import java.io.InputStream;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * Self-contained shell-identity VirtualDisplay controller.
+ * Owns display creation, power-group wakeup, surface reattach on lock/unlock,
+ * leak inspection, frame capture/push, and display-scoped input injection.
+ */
+final class VirtualDisplayController {
+    private static final String TAG = "RemoteVDisplay";
+    private static final String DISPLAY_NAME = "DD-Remote Display";
+    private static final String WAKE_LOCK_TAG = "DDRemote:Display";
+    private static final int SCREEN_BRIGHT_WAKE_LOCK = 0x0000000a;
+    private static final int ACQUIRE_CAUSES_WAKEUP = 0x10000000;
+    private static final int WAKE_REASON_APPLICATION = 2;
+    private static final long WAKE_LOCK_TIMEOUT_MS = 10 * 60 * 1000L;
+    private static final long INTERACTIVE_REUSE_MS = 800L;
+    private static final long INTERACTIVE_SETTLE_MS = 120L;
+    private static final long SURFACE_RECOVERY_INTERVAL_MS = 5000L;
+    private static final int INTERACTIVE_ATTEMPTS = 3;
+    private static final int INJECT_ASYNC = 0;
+    private static final int INJECT_WAIT = 2;
+    private static final int INJECT_MAX_ATTEMPTS = 4;
+    private static final long INJECT_RETRY_MS = 120L;
+    /** Long enough for an app to start drawing its answer to Back. */
+    private static final long BACK_SETTLE_MS = 600L;
+    private static final long STREAM_MIN_INTERVAL_MS = 33L; // ~30 fps cap
+    private static final int STREAM_JPEG_QUALITY = 72;
+
+    interface FrameListener {
+        void onFrame(long frameAtMs, byte[] jpeg);
+        void onH264Config(int streamId, String codec, int width, int height);
+        void onH264Packet(int streamId, long ptsUs, int flags, byte[] data);
+    }
+
+    private Context context;
+    private VirtualDisplay display;
+    private DisplayState displayState;
+    private ImageReader reader;
+    private int density = 320;
+    private SurfaceTee surfaceTee;
+    private H264Encoder h264Encoder;
+    private HandlerThread frameThread;
+    private volatile FrameLeaseStore<CapturedFrame> frames = new FrameLeaseStore<>(() -> {}, err -> {});
+    private final ExecutorService backWatch = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "RemoteBackWatch");
+        t.setDaemon(true);
+        return t;
+    });
+    private final ExecutorService streamExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "remote-stream-encode");
+        t.setDaemon(true);
+        return t;
+    });
+    private final AtomicBoolean streamEncoding = new AtomicBoolean(false);
+
+    private static final ComponentName HOME = new ComponentName("com.ybblab.ddremote", "com.ybblab.ddremote.VirtualHomeActivity");
+    private volatile int displayId = -1;
+    private volatile Set<String> allowedPackages = Set.of();
+
+    synchronized boolean setAllowedPackages(Set<String> packages) {
+        boolean removed = !packages.containsAll(allowedPackages);
+        allowedPackages = Set.copyOf(packages);
+        if (removed) releaseDisplay();
+        return removed;
+    }
+
+    private boolean allowedContent() {
+        return DisplayContentInspector.isAllowedContent(displayId, allowedPackages, HOME);
+    }
+
+    Set<String> audioPackages(ActivityManager manager) {
+        return DisplayContentInspector.audioPackages(manager, getDisplayId(), allowedPackages, HOME.getPackageName());
+    }
+
+    private int width;
+    private int height;
+    private volatile long latestFrameAtMs;
+    private volatile boolean streamEnabled;
+    private volatile boolean h264StreamEnabled;
+    private volatile int h264StreamId;
+    private volatile String h264CodecString = "avc1.42E01F";
+    private volatile FrameListener frameListener;
+    private volatile String status = "NEW";
+    private volatile String lastError = "";
+    private volatile String lastLaunchedComponent;
+    private Object wakeLock;
+    private volatile long lastInteractiveAtMs;
+    private long lastSurfaceRecoveryAtMs = -SURFACE_RECOVERY_INTERVAL_MS;
+    private final Object inputLock = new Object();
+    /** Counts every input that reaches the display, so a later check can tell whether the user did anything since. */
+    private volatile long inputSerial;
+    // All input commands are serialized by the engine Binder.
+    private String inputPackage;
+    private int inputUid = -1;
+    private DisplayImePolicy imePolicy;
+    private boolean remoteImeDisplay;
+    private boolean pointerDown;
+    private int lastPointerX;
+    private int lastPointerY;
+    private long activeTouchDownUptimeMs;
+    private long touchClockOffsetMs;
+    private long lastTouchEventUptimeMs;
+
+    void setFrameListener(FrameListener listener) {
+        this.frameListener = listener;
+    }
+
+    synchronized void setStreamConfig(boolean jpegEnabled, boolean h264Enabled) {
+        this.streamEnabled = jpegEnabled;
+        this.h264StreamEnabled = h264Enabled;
+        if (surfaceTee != null) {
+            if (h264Enabled && h264Encoder == null && getDisplayId() > Display.DEFAULT_DISPLAY) {
+                try {
+                    int streamId = ++h264StreamId;
+                    H264Encoder enc = new H264Encoder(streamWidth(), streamHeight(), streamBitRate > 0 ? streamBitRate : bitRateFor(streamWidth(), streamHeight()), 60, new H264Encoder.PacketListener() {
+                        private String announcedCodec;
+
+                        @Override
+                        public void onConfig(String codecString, int w, int h) {
+                            if (streamId != h264StreamId) return;
+                            if (codecString.equals(announcedCodec)) return;
+                            announcedCodec = codecString;
+                            h264CodecString = codecString;
+                            FrameListener l = frameListener;
+                            if (l != null && h264StreamEnabled) l.onH264Config(streamId, codecString, w, h);
+                        }
+
+                        @Override
+                        public void onPacket(long ptsUs, int flags, byte[] annexB) {
+                            FrameListener l = frameListener;
+                            if (l != null && h264StreamEnabled && streamId == h264StreamId && annexB.length <= 512 * 1024 && allowedContent()) {
+                                l.onH264Packet(streamId, ptsUs, flags, annexB);
+                            }
+                        }
+                    });
+                    h264Encoder = enc;
+                    surfaceTee.setMaxFps(streamFps);
+                    surfaceTee.setH264Size(streamWidth(), streamHeight());
+                    surfaceTee.setH264Target(enc.getInputSurface());
+                } catch (Throwable t) {
+                    Log.w(TAG, "H.264 encoder unavailable, keeping JPEG stream", t);
+                    h264Encoder = null;
+                }
+            }
+            if (!h264Enabled && h264Encoder != null) {
+                surfaceTee.setH264Target(null);
+                try { h264Encoder.close(); } catch (Throwable ignored) {}
+                h264Encoder = null;
+            }
+            surfaceTee.setJpegContinuous(jpegEnabled || h264Encoder == null);
+            if (h264Enabled && h264Encoder != null) {
+                h264Encoder.requestSyncFrame();
+                surfaceTee.requestH264KeyframeDraw();
+            }
+        }
+        if (jpegEnabled && hasFrame()) {
+            scheduleStreamPush();
+        }
+    }
+
+    synchronized void requestKeyFrame() {
+        if (h264Encoder != null) {
+            h264Encoder.requestSyncFrame();
+            if (surfaceTee != null) {
+                surfaceTee.requestH264KeyframeDraw();
+            }
+        }
+        if (surfaceTee != null) {
+            surfaceTee.requestJpegSnapshot();
+        }
+    }
+
+    String getH264CodecString() {
+        return h264Encoder != null ? h264Encoder.getCodecString() : h264CodecString;
+    }
+
+    boolean isH264Active() {
+        return h264Encoder != null && h264StreamEnabled;
+    }
+
+    void setStreamEnabled(boolean enabled) {
+        setStreamConfig(enabled, false);
+    }
+
+    int getWidth() { return width; }
+
+    int getHeight() { return height; }
+
+    int getDensity() { return density; }
+
+    /** The phone's own screen, upright: short side, long side, dpi. A process with activities cannot tell, so the engine does. */
+    int[] nativeScreen() {
+        try {
+            DisplayManager dm = (DisplayManager) resolveContext().getSystemService(Context.DISPLAY_SERVICE);
+            android.util.DisplayMetrics m = new android.util.DisplayMetrics();
+            dm.getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(m);
+            return new int[]{Math.min(m.widthPixels, m.heightPixels) & ~1, Math.max(m.widthPixels, m.heightPixels) & ~1, m.densityDpi};
+        } catch (Throwable t) {
+            Log.w(TAG, "native screen unavailable", t);
+            return new int[]{1080, 2400, 420};
+        }
+    }
+
+    synchronized boolean start(int width, int height, int densityDpi, boolean remoteIme) {
+        if (getDisplayId() > Display.DEFAULT_DISPLAY && hasImeMode(remoteIme)) {
+            status = "READY";
+            return true;
+        }
+        releaseDisplay();
+        this.width = Math.max(width, 1);
+        this.height = Math.max(height, 1);
+        this.density = Math.max(densityDpi, 120);
+        int density = this.density;
+        status = "STARTING";
+        lastError = "";
+
+        try {
+            Context sys = resolveContext();
+            DisplayManager dm = (DisplayManager) sys.getSystemService(Context.DISPLAY_SERVICE);
+            if (dm == null) {
+                return fail("DisplayManager unavailable");
+            }
+            Pipeline pipe = createPipeline(this.width, this.height);
+            HandlerThread thread = pipe.thread;
+            ImageReader imageReader = pipe.reader;
+            SurfaceTee tee = pipe.tee;
+            Surface displaySurface = pipe.surface;
+            frames = pipe.store;
+
+            int flags = PlatformCompat.virtualDisplayFlags(Build.VERSION.SDK_INT, remoteIme);
+            DisplayState state = new DisplayState();
+            VirtualDisplay created = dm.createVirtualDisplay(
+                    DISPLAY_NAME, this.width, this.height, density, displaySurface, flags, state,
+                    new Handler(android.os.Looper.getMainLooper()));
+            if (created == null || created.getDisplay() == null) {
+                if (tee != null) tee.close();
+                imageReader.close();
+                thread.quitSafely();
+                return fail("createVirtualDisplay returned null");
+            }
+
+            frameThread = thread;
+            reader = imageReader;
+            surfaceTee = tee;
+            display = created;
+            displayState = state;
+            displayId = created.getDisplay().getDisplayId();
+            keepDisplayInteractive("virtual display created");
+            configureIme(remoteIme);
+            remoteImeDisplay = remoteIme;
+            status = "READY";
+            return true;
+        } catch (Throwable t) {
+            releaseDisplay();
+            return fail(t.getClass().getSimpleName() + ": " + safeMessage(t));
+        }
+    }
+
+    synchronized boolean hasImeMode(boolean remoteIme) {
+        return remoteImeDisplay == remoteIme;
+    }
+
+    private void configureIme(boolean remoteIme) {
+        if (imePolicy == null) imePolicy = DisplayImePolicy.open();
+        // The DD-Remote IME receives this display's editor connection without drawing a keyboard.
+        if (imePolicy != null) imePolicy.set(displayId, remoteIme ? DisplayImePolicy.LOCAL : DisplayImePolicy.HIDE);
+    }
+
+    private static final class Pipeline {
+        HandlerThread thread;
+        ImageReader reader;
+        FrameLeaseStore<CapturedFrame> store;
+        SurfaceTee tee;
+        Surface surface;
+    }
+
+    private static final class DisplayState extends VirtualDisplay.Callback {
+        volatile boolean paused;
+        volatile boolean stopped;
+
+        @Override public void onPaused() { paused = true; }
+        @Override public void onResumed() { paused = false; }
+        @Override public void onStopped() { stopped = true; }
+    }
+
+    /** The capture side of the display: an image reader (JPEG fallback) fed through the GL tee. */
+    private Pipeline createPipeline(int w, int h) {
+        Pipeline pipe = new Pipeline();
+        HandlerThread thread = new HandlerThread("RemoteDisplayFrames");
+        thread.start();
+        ImageReader imageReader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 4);
+        FrameLeaseStore<CapturedFrame> store = new FrameLeaseStore<>(
+                imageReader::close,
+                err -> Log.w(TAG, "frame close failed", err));
+        imageReader.setOnImageAvailableListener(source -> {
+            Image image = null;
+            try {
+                image = source.acquireLatestImage();
+                if (image == null || !allowedContent()) return;
+                long atMs = System.currentTimeMillis();
+                store.publish(new CapturedFrame(image, image.getWidth(), image.getHeight(), atMs));
+                image = null;
+                latestFrameAtMs = atMs;
+                if (streamEnabled && frameListener != null) {
+                    scheduleStreamPush();
+                }
+            } catch (Throwable error) {
+                Log.w(TAG, "frame acquisition failed", error);
+            } finally {
+                if (image != null) {
+                    try { image.close(); } catch (Throwable ignored) {}
+                }
+            }
+        }, new Handler(thread.getLooper()));
+        SurfaceTee tee = null;
+        Surface surface = imageReader.getSurface();
+        try {
+            tee = new SurfaceTee(w, h, imageReader.getSurface(), this::allowedContent);
+            surface = tee.getInputSurface();
+        } catch (Throwable teeError) {
+            Log.w(TAG, "SurfaceTee unavailable, using direct ImageReader", teeError);
+        }
+        pipe.thread = thread;
+        pipe.reader = imageReader;
+        pipe.store = store;
+        pipe.tee = tee;
+        pipe.surface = surface;
+        return pipe;
+    }
+
+    /**
+     * Changes the virtual screen's size and density while it is running. The apps on it stay open and
+     * simply get a new configuration, like a phone being rotated.
+     */
+    synchronized boolean resize(int newWidth, int newHeight, int densityDpi) {
+        if (display == null || getDisplayId() <= Display.DEFAULT_DISPLAY) return fail("virtual display unavailable");
+        int density = Math.max(densityDpi, 120);
+        Pipeline pipe = null;
+        try {
+            pipe = createPipeline(newWidth, newHeight);
+            SurfaceTee oldTee = surfaceTee;
+            ImageReader oldReader = reader;
+            HandlerThread oldThread = frameThread;
+            FrameLeaseStore<CapturedFrame> oldStore = frames;
+            if (oldTee != null) oldTee.setH264Target(null);
+            try { if (h264Encoder != null) h264Encoder.close(); } catch (Throwable ignored) {}
+            h264Encoder = null;
+            h264CodecString = "";
+            display.resize(newWidth, newHeight, density);
+            this.density = density;
+            display.setSurface(pipe.surface);
+            this.width = newWidth;
+            this.height = newHeight;
+            frames = pipe.store;
+            reader = pipe.reader;
+            surfaceTee = pipe.tee;
+            frameThread = pipe.thread;
+            pipe = null;
+            latestFrameAtMs = 0L;
+            try { if (oldTee != null) oldTee.close(); } catch (Throwable ignored) {}
+            try { oldStore.close(); } catch (Throwable ignored) {}
+            try { if (oldThread != null) oldThread.quitSafely(); } catch (Throwable ignored) {}
+            if (oldReader == null) Log.w(TAG, "resize without a previous reader");
+            if (surfaceTee != null) surfaceTee.setMaxFps(streamFps);
+            setStreamConfig(streamEnabled, h264StreamEnabled);
+            requestKeyFrame();
+            lastError = "";
+            return true;
+        } catch (Throwable t) {
+            if (pipe != null) {
+                try { if (pipe.tee != null) pipe.tee.close(); } catch (Throwable ignored) {}
+                try { pipe.store.close(); } catch (Throwable ignored) {}
+                try { pipe.thread.quitSafely(); } catch (Throwable ignored) {}
+            }
+            return fail("resize: " + safeMessage(t));
+        }
+    }
+
+
+    private volatile int streamFps = 60;
+    private volatile int streamBitRate = 0;
+
+    /** Frame cap (frames per second) and target bitrate of the H.264 stream; 0 bitrate means the default. */
+    private volatile int streamScalePermille = 1000;
+
+    int streamId() { return h264StreamId; }
+
+    int streamWidth() { return even(width * streamScalePermille / 1000); }
+
+    int streamHeight() { return even(height * streamScalePermille / 1000); }
+
+    private static int even(int v) { return Math.max(2, v & ~1); }
+
+    /**
+     * Picture quality: the stream is the display scaled by [scalePermille] (1000 = the display's own size),
+     * at most [fps] frames per second and about [bitRate] bits per second. Changing the size starts a new
+     * encoder, so viewers get a new stream configuration and a key frame.
+     */
+    synchronized void setStreamQuality(int fps, int bitRate, int scalePermille) {
+        int scale = Math.max(250, Math.min(1000, scalePermille));
+        boolean resize = scale != streamScalePermille;
+        streamScalePermille = scale;
+        if (resize && h264Encoder != null && surfaceTee != null) {
+            surfaceTee.setH264Target(null);
+            try { h264Encoder.close(); } catch (Throwable ignored) {}
+            h264Encoder = null;
+            h264CodecString = "";
+            setStreamQuality(fps, bitRate, scale);
+            setStreamConfig(streamEnabled, h264StreamEnabled);
+            requestKeyFrame();
+            return;
+        }
+        streamFps = Math.max(1, Math.min(60, fps));
+        streamBitRate = bitRate <= 0 ? 0 : Math.max(150_000, Math.min(12_000_000, bitRate));
+        if (surfaceTee != null) surfaceTee.setMaxFps(streamFps);
+        if (h264Encoder != null && streamBitRate > 0) h264Encoder.setBitRate(streamBitRate);
+    }
+
+    int getDefaultBitRate() {
+        return bitRateFor(width, height);
+    }
+
+    /** About 2.2 Mbit/s for a 720x1280 picture, scaled with the pixel count. */
+    private static int bitRateFor(int w, int h) {
+        return (int) Math.max(1_200_000L, Math.min(8_000_000L, 2_200_000L * w * h / (720L * 1280L)));
+    }
+
+    private void scheduleStreamPush() {
+        if (!streamEnabled || frameListener == null) return;
+        if (!streamEncoding.compareAndSet(false, true)) return;
+        streamExecutor.execute(() -> {
+            try {
+                while (streamEnabled && frameListener != null) {
+                    long elapsed = SystemClock.elapsedRealtime() - lastStreamPushRealtimeMs;
+                    if (elapsed < STREAM_MIN_INTERVAL_MS) {
+                        SystemClock.sleep(STREAM_MIN_INTERVAL_MS - elapsed);
+                    }
+                    FrameLeaseStore<CapturedFrame> source = frames;
+                    FrameLeaseStore.Lease<CapturedFrame> lease = source.acquireForStream();
+                    if (lease == null) break;
+                    byte[] jpeg;
+                    long frameAt;
+                    lastStreamPushRealtimeMs = SystemClock.elapsedRealtime();
+                    try (lease) {
+                        frameAt = lease.value().atMs;
+                        jpeg = lease.value().jpeg(this.width, STREAM_JPEG_QUALITY);
+                    }
+                    if (jpeg != null && jpeg.length <= 512 * 1024 && streamEnabled && source == frames) {
+                        FrameListener listener = frameListener;
+                        if (listener != null && allowedContent()) listener.onFrame(frameAt, jpeg);
+                    }
+                }
+            } catch (Throwable error) {
+                Log.w(TAG, "stream encode failed", error);
+            } finally {
+                streamEncoding.set(false);
+                if (streamEnabled && frameListener != null && frames.hasPendingStreamFrame()) {
+                    scheduleStreamPush();
+                }
+            }
+        });
+    }
+
+    private volatile long lastStreamPushRealtimeMs;
+
+    synchronized int getDisplayId() {
+        Display current = display == null ? null : display.getDisplay();
+        return current != null && !displayState.stopped && current.isValid() && current.getDisplayId() == displayId ? displayId : -1;
+    }
+
+    String getStatus() {
+        return status;
+    }
+
+    String getLastError() {
+        return lastError;
+    }
+
+    long getLatestFrameAtMs() {
+        return latestFrameAtMs;
+    }
+
+    boolean hasFrame() {
+        return frames.hasFrame();
+    }
+
+    Context resolveContext() {
+        if (context == null) {
+            context = ShellContext.create();
+        }
+        return context;
+    }
+
+    synchronized boolean onScreenLocked() {
+        if (getDisplayId() <= Display.DEFAULT_DISPLAY) return true;
+        return keepSurfaceAttached("screen locked");
+    }
+
+    synchronized boolean onScreenUnlocked() {
+        if (getDisplayId() <= Display.DEFAULT_DISPLAY) return true;
+        return keepSurfaceAttached("screen unlocked");
+    }
+
+    /** Recover the capture surface without replacing the display or moving its apps. */
+    synchronized boolean maintainDisplay() {
+        if (getDisplayId() <= Display.DEFAULT_DISPLAY) return false;
+        Surface surface = captureSurface();
+        boolean lostSurface = surface == null || !surface.isValid();
+        boolean sleeping = (streamEnabled || h264StreamEnabled)
+                && isDisplayPaused() && hasIndependentDisplayGroup();
+        if (!lostSurface && !sleeping) return true;
+        long now = SystemClock.uptimeMillis();
+        if (now - lastSurfaceRecoveryAtMs < SURFACE_RECOVERY_INTERVAL_MS) return !lostSurface;
+        return keepSurfaceAttached("capture recovery");
+    }
+
+    synchronized void refreshStream() {
+        if (maintainDisplay()) requestKeyFrame();
+    }
+
+    private Surface captureSurface() {
+        return surfaceTee != null ? surfaceTee.getInputSurface() : reader == null ? null : reader.getSurface();
+    }
+
+    private boolean isDisplayPaused() {
+        return displayState.paused || display.getDisplay().getState() == Display.STATE_OFF;
+    }
+
+    private boolean keepSurfaceAttached(String reason) {
+        if (getDisplayId() <= Display.DEFAULT_DISPLAY) {
+            lastError = reason + ": virtual display unavailable";
+            return false;
+        }
+        try {
+            lastSurfaceRecoveryAtMs = SystemClock.uptimeMillis();
+            lastInteractiveAtMs = 0L;
+            keepDisplayInteractive(reason);
+            Surface target = captureSurface();
+            if (target == null || !target.isValid()) {
+                if (!resize(width, height, density)) return false;
+            } else {
+                // DisplayManager ignores assigning the same Surface. Rebind only a stalled isolated display.
+                if (isDisplayPaused() && hasIndependentDisplayGroup() && display.getSurface() == target) {
+                    display.setSurface(null);
+                }
+                display.setSurface(target);
+            }
+            requestKeyFrame();
+            status = "READY";
+            lastError = "";
+            return true;
+        } catch (Throwable t) {
+            return fail(reason + ": " + safeMessage(t));
+        }
+    }
+
+    synchronized boolean ensureInteractive() {
+        return getDisplayId() > Display.DEFAULT_DISPLAY && keepDisplayInteractive("ensureInteractive");
+    }
+
+    /** Brings an app's task on the virtual display to the front; reopens the app if the task cannot be moved. */
+    boolean openTask(int taskId, ComponentName component) {
+        int id = getDisplayId();
+        if (component == null || !allowedPackages.contains(component.getPackageName())) return fail("app_not_allowed");
+        if (!acceptsInteractiveDisplay(id)) return false;
+        try {
+            if (DisplayContentInspector.openVirtualTask(id, taskId, component, HOME)) return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "could not move the task to the front", t);
+        }
+        try {
+            return launchActivity(component);
+        } catch (Throwable t) {
+            return fail(safeMessage(t));
+        }
+    }
+
+    private boolean acceptsInteractiveDisplay(int id) {
+        if (id <= Display.DEFAULT_DISPLAY) return fail("virtual display unavailable");
+        inputSerial++;
+        return keepDisplayInteractive("open task") || fail("virtual display is not interactive");
+    }
+
+    boolean launchHome() throws Exception {
+        return launchActivity(HOME);
+    }
+
+    boolean launchActivity(ComponentName component) throws Exception {
+        if (!component.equals(HOME) && !allowedPackages.contains(component.getPackageName())) {
+            return fail("app_not_allowed");
+        }
+        int id = getDisplayId();
+        if (id <= Display.DEFAULT_DISPLAY) {
+            throw new IllegalStateException("virtual display unavailable");
+        }
+        if (!keepDisplayInteractive("launch")) {
+            throw new IllegalStateException("virtual display is not interactive");
+        }
+        Process process = new ProcessBuilder(
+                "/system/bin/am", "start",
+                "--display", String.valueOf(id),
+                "-n", component.flattenToString())
+                .redirectErrorStream(true)
+                .start();
+        if (!process.waitFor(8, TimeUnit.SECONDS)) {
+            process.destroyForcibly();
+            throw new IllegalStateException("Android activity launch timed out");
+        }
+        String output;
+        try (InputStream input = process.getInputStream()) {
+            output = new String(input.readNBytes(8192), StandardCharsets.UTF_8);
+        }
+        int exit = process.exitValue();
+        boolean ok = exit == 0 && !output.contains("Error:");
+        if (ok) {
+            lastLaunchedComponent = component.flattenToShortString();
+        } else {
+            lastError = "Android could not start the selected activity";
+        }
+        return ok;
+    }
+
+    Bundle inspect() {
+        int id = getDisplayId();
+        DisplayContentInspector.Snapshot snap = DisplayContentInspector.inspect(id);
+        boolean leaked = false;
+        if (snap.querySucceeded && lastLaunchedComponent != null) {
+            String launchedPkg = packageOf(lastLaunchedComponent);
+            if (snap.defaultTopComponent != null
+                    && snap.defaultTopComponent.equals(lastLaunchedComponent)
+                    && !lastLaunchedComponent.equals(snap.topComponent)) {
+                leaked = true;
+            } else if (launchedPkg != null
+                    && !launchedPkg.equals("com.ybblab.ddremote")
+                    && launchedPkg.equals(snap.defaultTopPackage)
+                    && !launchedPkg.equals(snap.topPackage)) {
+                leaked = true;
+            }
+        }
+        Bundle b = new Bundle();
+        b.putInt("displayId", id);
+        b.putString("status", status);
+        b.putBoolean("interactive", isInteractiveFast());
+        b.putBoolean("querySucceeded", snap.querySucceeded);
+        b.putInt("activityCount", snap.activityCount);
+        b.putString("topComponent", snap.topComponent);
+        b.putString("defaultTopComponent", snap.defaultTopComponent);
+        b.putBoolean("leakedToDefaultDisplay", leaked);
+        b.putLong("frameAtMs", latestFrameAtMs);
+        return b;
+    }
+
+    private static String packageOf(String component) {
+        if (component == null) return null;
+        int slash = component.indexOf('/');
+        return slash > 0 ? component.substring(0, slash) : null;
+    }
+
+    Bundle capturePreviewFrame() {
+        int id = getDisplayId();
+        if (id <= Display.DEFAULT_DISPLAY || !allowedContent()) return null;
+        if (surfaceTee != null) {
+            surfaceTee.requestJpegSnapshot();
+            if (!frames.hasFrame()) {
+                long deadline = SystemClock.elapsedRealtime() + 250L;
+                while (!frames.hasFrame() && SystemClock.elapsedRealtime() < deadline) {
+                    SystemClock.sleep(20L);
+                }
+            }
+        }
+        try (FrameLeaseStore.Lease<CapturedFrame> lease = frames.acquire()) {
+            if (lease == null) return null;
+            CapturedFrame frame = lease.value();
+            byte[] jpeg = frame.jpeg(width, STREAM_JPEG_QUALITY);
+            if (jpeg == null || !allowedContent()) return null;
+            Bundle b = new Bundle();
+            b.putByteArray("jpeg", jpeg);
+            b.putLong("frameAtMs", frame.atMs);
+            return b;
+        } catch (Exception error) {
+            fail("capturePreviewFrame: " + safeMessage(error));
+            return null;
+        }
+    }
+
+    boolean tap(int x, int y) {
+        int id = getDisplayId();
+        if (!acceptsInteractive(id)) return false;
+        synchronized (inputLock) {
+            try {
+                resetStuckPointerLocked(id);
+                injectTap(id, x, y, 60);
+                return true;
+            } catch (Throwable t) {
+                pointerDown = false;
+                return fail(safeMessage(t));
+            }
+        }
+    }
+
+    static final int MAX_POINTERS = 10;
+
+    /**
+     * Injects one touch event with every finger that is down. [actionIndex] names the finger for
+     * POINTER_DOWN / POINTER_UP. Viewer timestamps are kept relative to each other, so the system sees the
+     * speed of the gesture the user made and flings scroll as far as they would on the phone.
+     */
+    boolean touch(int action, int actionIndex, int[] ids, int[] xs, int[] ys, long downTimeMs, long eventTimeMs) {
+        int id = getDisplayId();
+        if (!acceptsInteractive(id)) return false;
+        int count = ids.length;
+        if (count < 1 || count > MAX_POINTERS || xs.length != count || ys.length != count) return false;
+        if (action != MotionEvent.ACTION_DOWN
+                && action != MotionEvent.ACTION_MOVE
+                && action != MotionEvent.ACTION_UP
+                && action != MotionEvent.ACTION_CANCEL
+                && action != MotionEvent.ACTION_POINTER_DOWN
+                && action != MotionEvent.ACTION_POINTER_UP) {
+            return false;
+        }
+        if ((action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP)
+                && (actionIndex < 0 || actionIndex >= count)) {
+            return false;
+        }
+        synchronized (inputLock) {
+            long now = SystemClock.uptimeMillis();
+            if (action == MotionEvent.ACTION_DOWN) {
+                resetStuckPointerLocked(id);
+                touchClockOffsetMs = now - eventTimeMs;
+                activeTouchDownUptimeMs = Math.min(now, downTimeMs + touchClockOffsetMs);
+                lastTouchEventUptimeMs = activeTouchDownUptimeMs;
+                pointerDown = true;
+            } else if (!pointerDown) {
+                return true;
+            }
+            lastPointerX = xs[0];
+            lastPointerY = ys[0];
+            long safeDown = activeTouchDownUptimeMs > 0L ? activeTouchDownUptimeMs : now;
+            long safeEvent = Math.min(now, eventTimeMs + touchClockOffsetMs);
+            safeEvent = Math.max(safeEvent, Math.max(safeDown, lastTouchEventUptimeMs));
+            lastTouchEventUptimeMs = safeEvent;
+            boolean ending = action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL;
+            if (ending) {
+                pointerDown = false;
+                activeTouchDownUptimeMs = 0L;
+            }
+            int encoded = action;
+            if (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP) {
+                encoded = action | (actionIndex << MotionEvent.ACTION_POINTER_INDEX_SHIFT);
+            }
+            MotionEvent event = obtainMultiTouchEvent(safeDown, safeEvent, encoded, ids, xs, ys,
+                    ending ? 0f : 0.72f);
+            try {
+                prepareMotionEvent(event, id);
+                boolean injected = injectInputEventOnce(
+                        event,
+                        action == MotionEvent.ACTION_MOVE ? INJECT_ASYNC : INJECT_WAIT);
+                if (!injected && action == MotionEvent.ACTION_DOWN) {
+                    pointerDown = false;
+                    activeTouchDownUptimeMs = 0L;
+                }
+                return injected;
+            } catch (Throwable t) {
+                pointerDown = false;
+                activeTouchDownUptimeMs = 0L;
+                return fail(safeMessage(t));
+            } finally {
+                event.recycle();
+            }
+        }
+    }
+
+    private static MotionEvent obtainMultiTouchEvent(long downTime, long eventTime, int action,
+                                                     int[] ids, int[] xs, int[] ys, float pressure) {
+        int count = ids.length;
+        MotionEvent.PointerProperties[] props = new MotionEvent.PointerProperties[count];
+        MotionEvent.PointerCoords[] coords = new MotionEvent.PointerCoords[count];
+        for (int i = 0; i < count; i++) {
+            props[i] = new MotionEvent.PointerProperties();
+            props[i].id = ids[i];
+            props[i].toolType = MotionEvent.TOOL_TYPE_FINGER;
+            coords[i] = new MotionEvent.PointerCoords();
+            coords[i].x = xs[i];
+            coords[i].y = ys[i];
+            coords[i].pressure = pressure;
+            coords[i].size = 0.05f;
+        }
+        return MotionEvent.obtain(downTime, eventTime, action, count, props, coords,
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+    }
+
+    /** One raw key transition with modifiers, so shortcuts, selection and held keys behave as on a keyboard. */
+    boolean keyEvent(int keycode, boolean down, int metaState, int repeat) {
+        int id = getDisplayId();
+        if (!acceptsInteractive(id)) return false;
+        synchronized (inputLock) {
+            long now = SystemClock.uptimeMillis();
+            KeyEvent event = new KeyEvent(now, now, down ? KeyEvent.ACTION_DOWN : KeyEvent.ACTION_UP,
+                    keycode, repeat, metaState);
+            event.setSource(InputDevice.SOURCE_KEYBOARD);
+            try {
+                setInputEventDisplayId(event, id);
+                return injectInputEventOnce(event, INJECT_ASYNC) || fail("key injection refused");
+            } catch (Throwable t) {
+                return fail(safeMessage(t));
+            }
+        }
+    }
+
+    /** Mouse-wheel scroll in wheel notches (positive dy scrolls the content up, as a wheel away from the user). */
+    boolean scroll(int x, int y, float dx, float dy) {
+        int id = getDisplayId();
+        if (!acceptsInteractive(id)) return false;
+        if (dx == 0f && dy == 0f) return true;
+        synchronized (inputLock) {
+            long now = SystemClock.uptimeMillis();
+            MotionEvent.PointerProperties props = new MotionEvent.PointerProperties();
+            props.id = 0;
+            props.toolType = MotionEvent.TOOL_TYPE_MOUSE;
+            MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
+            coords.x = x;
+            coords.y = y;
+            coords.setAxisValue(MotionEvent.AXIS_HSCROLL, dx);
+            coords.setAxisValue(MotionEvent.AXIS_VSCROLL, dy);
+            MotionEvent event = MotionEvent.obtain(
+                    now, now, MotionEvent.ACTION_SCROLL, 1,
+                    new MotionEvent.PointerProperties[]{props},
+                    new MotionEvent.PointerCoords[]{coords},
+                    0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0);
+            try {
+                setInputEventDisplayId(event, id);
+                return injectInputEventOnce(event, INJECT_ASYNC) || fail("scroll injection refused");
+            } catch (Throwable t) {
+                return fail(safeMessage(t));
+            } finally {
+                event.recycle();
+            }
+        }
+    }
+
+    boolean swipe(int x1, int y1, int x2, int y2, int durationMs) {
+        int id = getDisplayId();
+        if (!acceptsInteractive(id)) return false;
+        int dur = Math.max(durationMs, 1);
+        synchronized (inputLock) {
+            try {
+                resetStuckPointerLocked(id);
+                injectSwipe(id, x1, y1, x2, y2, dur);
+                return true;
+            } catch (Throwable t) {
+                pointerDown = false;
+                return fail(safeMessage(t));
+            }
+        }
+    }
+
+    private void resetStuckPointerLocked(int displayId) {
+        if (!pointerDown) return;
+        pointerDown = false;
+        long down = activeTouchDownUptimeMs > 0L ? activeTouchDownUptimeMs : SystemClock.uptimeMillis();
+        activeTouchDownUptimeMs = 0L;
+        MotionEvent cancel = obtainTouchEvent(down, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, lastPointerX, lastPointerY, 0f);
+        try {
+            prepareMotionEvent(cancel, displayId);
+            injectInputEventOnce(cancel, INJECT_WAIT);
+        } catch (Throwable ignored) {
+        } finally {
+            cancel.recycle();
+        }
+    }
+
+    boolean key(int keycode) {
+        if (keycode == KeyEvent.KEYCODE_HOME) {
+            try {
+                return launchHome();
+            } catch (Throwable t) {
+                return fail(safeMessage(t));
+            }
+        }
+        int id = getDisplayId();
+        if (!acceptsInteractive(id)) return false;
+        try {
+            long before = pictureMark();
+            injectKey(id, keycode);
+            if (keycode == KeyEvent.KEYCODE_BACK) leaveIfBackDidNothing(id, before, inputSerial);
+            return true;
+        } catch (Throwable t) {
+            return fail(safeMessage(t));
+        }
+    }
+
+    /**
+     * Back on an app's first screen often does nothing on a virtual display (the app keeps its task, and there is no
+     * launcher behind it to fall back to). When Back changed nothing on the display, and the user did nothing else
+     * meanwhile, the app is left for the virtual desktop, as Back would leave it on a phone.
+     */
+    private void leaveIfBackDidNothing(int id, long before, long serial) {
+        backWatch.execute(() -> {
+            SystemClock.sleep(BACK_SETTLE_MS);
+            if (pictureMark() != before || inputSerial != serial || getDisplayId() != id) return;
+            ComponentName top = DisplayContentInspector.allowedForeground(id, allowedPackages, HOME);
+            if (top == null || top.equals(HOME)) return;
+            try {
+                launchHome();
+            } catch (Throwable t) {
+                Log.w(TAG, "could not leave the app after Back", t);
+            }
+        });
+    }
+
+    /** Changes whenever the display draws a new picture. */
+    private long pictureMark() {
+        SurfaceTee tee = surfaceTee;
+        return tee != null ? tee.sourceFrames() : latestFrameAtMs;
+    }
+
+    /**
+     * Commits to the bound Android editor, or uses key events and accessibility when no IME is bound.
+     */
+    boolean text(String text, IRemoteTextInput textInput) throws android.os.RemoteException {
+        int id = getDisplayId();
+        if (!acceptsInteractive(id)) return false;
+        if (text == null || text.isEmpty()) return true;
+
+        if (hasImeMode(true) && textInput != null) {
+            synchronized (inputLock) {
+                int result = textInput.commit(id, inputUid, inputPackage, text);
+                if (result == RemoteInputMethod.COMMITTED) return true;
+                if (result == RemoteInputMethod.REJECTED) return fail("text_commit_failed");
+            }
+        }
+        if (isPureAsciiPrintable(text)) {
+            try {
+                if (injectAsciiDirect(id, text)) return true;
+            } catch (Throwable ignored) {
+            }
+        }
+        synchronized (inputLock) {
+            return FocusedTextInput.insert(id, inputPackage, text) || fail("text_commit_failed");
+        }
+    }
+
+    private static boolean isPureAsciiPrintable(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (!((c >= 0x20 && c <= 0x7E) || c == '\n')) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean injectAsciiDirect(int id, String text) throws Exception {
+        KeyCharacterMap kcm = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
+        KeyEvent[] events = kcm.getEvents(text.toCharArray());
+        if (events == null || events.length == 0) {
+            return false;
+        }
+        for (KeyEvent event : events) {
+            KeyEvent dated = KeyEvent.changeTimeRepeat(event, SystemClock.uptimeMillis(), 0);
+            dated.setSource(InputDevice.SOURCE_KEYBOARD);
+            setInputEventDisplayId(dated, id);
+            injectInputEventWithRetry(dated, INJECT_WAIT);
+        }
+        return true;
+    }
+
+    synchronized boolean shutdown() {
+        streamEnabled = false;
+        h264StreamEnabled = false;
+        return releaseDisplay();
+    }
+
+    private synchronized boolean releaseDisplay() {
+        releaseWakeLock();
+        lastInteractiveAtMs = 0L;
+        lastSurfaceRecoveryAtMs = -SURFACE_RECOVERY_INTERVAL_MS;
+        try {
+            if (display != null) display.setSurface(null);
+        } catch (Throwable ignored) {}
+        try {
+            if (display != null) display.release();
+        } catch (Throwable ignored) {}
+        try {
+            if (h264Encoder != null) h264Encoder.close();
+        } catch (Throwable ignored) {}
+        try {
+            if (surfaceTee != null) surfaceTee.close();
+        } catch (Throwable ignored) {}
+        try {
+            frames.close();
+        } catch (Throwable ignored) {}
+        try {
+            if (frameThread != null) frameThread.quitSafely();
+        } catch (Throwable ignored) {}
+        h264Encoder = null;
+        h264CodecString = "";
+        surfaceTee = null;
+        display = null;
+        displayState = null;
+        reader = null;
+        frameThread = null;
+        displayId = -1;
+        remoteImeDisplay = false;
+        pointerDown = false;
+        latestFrameAtMs = 0L;
+        lastLaunchedComponent = null;
+        status = "STOPPED";
+        return true;
+    }
+
+    private boolean acceptsInteractive(int targetDisplayId) {
+        if (targetDisplayId <= Display.DEFAULT_DISPLAY || targetDisplayId != displayId) {
+            return fail("virtual display unavailable");
+        }
+        inputSerial++;
+        inputPackage = null;
+        inputUid = -1;
+        if (!keepDisplayInteractive("input")) return fail("virtual display is not interactive");
+        ComponentName foreground = DisplayContentInspector.allowedForeground(targetDisplayId, allowedPackages, HOME);
+        if (foreground == null) return fail("app_not_allowed");
+        try {
+            inputPackage = foreground.getPackageName();
+            inputUid = resolveContext().getPackageManager().getPackageUid(inputPackage, 0);
+            return inputUid >= 0;
+        } catch (android.content.pm.PackageManager.NameNotFoundException error) {
+            return fail("app_not_allowed");
+        }
+    }
+
+    private boolean keepDisplayInteractive(String reason) {
+        if (displayId <= Display.DEFAULT_DISPLAY) return false;
+        try {
+            Object pm = resolveContext().getSystemService(Context.POWER_SERVICE);
+            if (!hasIndependentDisplayGroup()) {
+                releaseWakeLock();
+                Boolean interactive = displayInteractive(pm);
+                return interactive != null ? interactive : ((android.os.PowerManager) pm).isInteractive();
+            }
+            long now = SystemClock.uptimeMillis();
+            if (now - lastInteractiveAtMs < INTERACTIVE_REUSE_MS) return true;
+            refreshWakeLock(pm);
+            for (int i = 0; i < INTERACTIVE_ATTEMPTS; i++) {
+                Boolean interactive = displayInteractive(pm);
+                if (interactive == null || interactive) {
+                    lastInteractiveAtMs = SystemClock.uptimeMillis();
+                    return true;
+                }
+                wakeDisplayGroup(pm);
+                reportUserActivity();
+                SystemClock.sleep(INTERACTIVE_SETTLE_MS);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "keepDisplayInteractive(" + reason + ") failed: " + safeMessage(t));
+        }
+        return false;
+    }
+
+    private boolean isInteractiveFast() {
+        try {
+            Object pm = resolveContext().getSystemService(Context.POWER_SERVICE);
+            Boolean b = displayInteractive(pm);
+            return b != null ? b : ((android.os.PowerManager) pm).isInteractive();
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private boolean hasIndependentDisplayGroup() {
+        VirtualDisplay current = display;
+        if (displayId <= Display.DEFAULT_DISPLAY || current == null) return false;
+        Display target = current.getDisplay();
+        if (target == null || target.getDisplayId() != displayId) return false;
+        try {
+            Class<?> infoClass = Class.forName("android.view.DisplayInfo");
+            Object info = infoClass.getConstructor().newInstance();
+            boolean ok = (Boolean) Display.class.getMethod("getDisplayInfo", infoClass).invoke(target, info);
+            return ok && infoClass.getField("displayGroupId").getInt(info) > 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void refreshWakeLock(Object pm) {
+        try {
+            if (wakeLock == null) {
+                Method newWakeLock = pm.getClass().getMethod("newWakeLock", int.class, String.class, int.class);
+                Object lock = newWakeLock.invoke(pm, SCREEN_BRIGHT_WAKE_LOCK | ACQUIRE_CAUSES_WAKEUP, WAKE_LOCK_TAG, displayId);
+                if (lock != null) {
+                    lock.getClass().getMethod("setReferenceCounted", boolean.class).invoke(lock, false);
+                    wakeLock = lock;
+                }
+            }
+            if (wakeLock != null) {
+                wakeLock.getClass().getMethod("acquire", long.class).invoke(wakeLock, WAKE_LOCK_TIMEOUT_MS);
+            }
+        } catch (Throwable ignored) {
+            wakeLock = null;
+        }
+    }
+
+    private void releaseWakeLock() {
+        Object lock = wakeLock;
+        wakeLock = null;
+        if (lock != null) {
+            try { lock.getClass().getMethod("release").invoke(lock); } catch (Throwable ignored) {}
+        }
+    }
+
+    private Boolean displayInteractive(Object pm) {
+        try {
+            return (Boolean) pm.getClass().getMethod("isInteractive", int.class).invoke(pm, displayId);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void wakeDisplayGroup(Object pm) {
+        try {
+            pm.getClass().getMethod("wakeUp", long.class, int.class, String.class, int.class)
+                    .invoke(pm, SystemClock.uptimeMillis(), WAKE_REASON_APPLICATION, "android.server.wm:display_wakeup", displayId);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void reportUserActivity() {
+        try {
+            IBinder binder = (IBinder) Class.forName("android.os.ServiceManager")
+                    .getDeclaredMethod("getService", String.class).invoke(null, Context.POWER_SERVICE);
+            if (binder == null) return;
+            Object powerService = Class.forName("android.os.IPowerManager$Stub")
+                    .getDeclaredMethod("asInterface", IBinder.class).invoke(null, binder);
+            Class.forName("android.os.IPowerManager")
+                    .getMethod("userActivity", int.class, long.class, int.class, int.class)
+                    .invoke(powerService, displayId, SystemClock.uptimeMillis(), 0, 0);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static MotionEvent obtainTouchEvent(long downTime, long eventTime, int action, int x, int y, float pressure) {
+        MotionEvent.PointerProperties props = new MotionEvent.PointerProperties();
+        props.id = 0;
+        props.toolType = MotionEvent.TOOL_TYPE_FINGER;
+        MotionEvent.PointerCoords coords = new MotionEvent.PointerCoords();
+        coords.x = x;
+        coords.y = y;
+        coords.pressure = pressure;
+        coords.size = 0.05f;
+        return MotionEvent.obtain(
+                downTime, eventTime, action, 1,
+                new MotionEvent.PointerProperties[]{props},
+                new MotionEvent.PointerCoords[]{coords},
+                0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0);
+    }
+
+    private void injectTap(int targetDisplayId, int x, int y, int durationMs) throws Exception {
+        long downTime = SystemClock.uptimeMillis();
+        MotionEvent down = obtainTouchEvent(downTime, downTime, MotionEvent.ACTION_DOWN, x, y, 0.72f);
+        MotionEvent up = obtainTouchEvent(downTime, downTime + durationMs, MotionEvent.ACTION_UP, x, y, 0f);
+        try {
+            prepareMotionEvent(down, targetDisplayId);
+            prepareMotionEvent(up, targetDisplayId);
+            injectInputEventWithRetry(down, INJECT_WAIT);
+            SystemClock.sleep(durationMs);
+            injectInputEventWithRetry(up, INJECT_WAIT);
+        } finally {
+            down.recycle();
+            up.recycle();
+        }
+    }
+
+    private void injectSwipe(int targetDisplayId, int x1, int y1, int x2, int y2, int durationMs) throws Exception {
+        long downTime = SystemClock.uptimeMillis();
+        int steps = Math.max(4, Math.min(18, durationMs / 30));
+        MotionEvent down = obtainTouchEvent(downTime, downTime, MotionEvent.ACTION_DOWN, x1, y1, 0.65f);
+        try {
+            prepareMotionEvent(down, targetDisplayId);
+            injectInputEventWithRetry(down, INJECT_WAIT);
+        } finally {
+            down.recycle();
+        }
+        for (int i = 1; i < steps; i++) {
+            float t = (float) i / steps;
+            int x = Math.round(x1 + (x2 - x1) * t);
+            int y = Math.round(y1 + (y2 - y1) * t);
+            long eventTime = downTime + Math.round(durationMs * t);
+            long rem = eventTime - SystemClock.uptimeMillis();
+            if (rem > 0) SystemClock.sleep(rem);
+            MotionEvent move = obtainTouchEvent(downTime, Math.max(eventTime, SystemClock.uptimeMillis()),
+                    MotionEvent.ACTION_MOVE, x, y, 0.65f);
+            try {
+                prepareMotionEvent(move, targetDisplayId);
+                injectInputEventOnce(move, INJECT_ASYNC);
+            } finally {
+                move.recycle();
+            }
+        }
+        long upTime = downTime + durationMs;
+        long rem = upTime - SystemClock.uptimeMillis();
+        if (rem > 0) SystemClock.sleep(rem);
+        MotionEvent up = obtainTouchEvent(downTime, Math.max(upTime, SystemClock.uptimeMillis()),
+                MotionEvent.ACTION_UP, x2, y2, 0f);
+        try {
+            prepareMotionEvent(up, targetDisplayId);
+            injectInputEventWithRetry(up, INJECT_WAIT);
+        } finally {
+            up.recycle();
+        }
+    }
+
+    private void injectKey(int targetDisplayId, int keycode) throws Exception {
+        long downTime = SystemClock.uptimeMillis();
+        int hold = 28;
+        KeyEvent down = new KeyEvent(downTime, downTime, KeyEvent.ACTION_DOWN, keycode, 0);
+        KeyEvent up = new KeyEvent(downTime, downTime + hold, KeyEvent.ACTION_UP, keycode, 0);
+        down.setSource(InputDevice.SOURCE_KEYBOARD);
+        up.setSource(InputDevice.SOURCE_KEYBOARD);
+        setInputEventDisplayId(down, targetDisplayId);
+        setInputEventDisplayId(up, targetDisplayId);
+        injectInputEventWithRetry(down, INJECT_WAIT);
+        SystemClock.sleep(hold);
+        injectInputEventWithRetry(up, INJECT_WAIT);
+    }
+
+    private static void prepareMotionEvent(MotionEvent event, int targetDisplayId) throws Exception {
+        event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+        setInputEventDisplayId(event, targetDisplayId);
+    }
+
+    // The engine runs as the shell user under app_process, where the hidden-API rule for apps does not apply;
+    // this is how input reaches the virtual display rather than the phone's own screen.
+    @android.annotation.SuppressLint("BlockedPrivateApi")
+    private static void setInputEventDisplayId(InputEvent event, int targetDisplayId) throws Exception {
+        Method method = InputEvent.class.getDeclaredMethod("setDisplayId", int.class);
+        method.setAccessible(true);
+        method.invoke(event, targetDisplayId);
+    }
+
+    private boolean injectInputEventOnce(InputEvent event, int mode) throws Exception {
+        if (inputUid < 0) return false;
+        Class<?> inputManagerClass = Class.forName(Build.VERSION.SDK_INT >= 34
+                ? "android.hardware.input.InputManagerGlobal" : "android.hardware.input.InputManager");
+        Object manager = inputManagerClass.getDeclaredMethod("getInstance").invoke(null);
+        Method inject = inputManagerClass.getDeclaredMethod("injectInputEvent", InputEvent.class, int.class, int.class);
+        inject.setAccessible(true);
+        try {
+            Object result = inject.invoke(manager, event, mode, inputUid);
+            return !(result instanceof Boolean) || ((Boolean) result);
+        } catch (InvocationTargetException failure) {
+            if (failure.getCause() instanceof SecurityException) {
+                throw new SecurityException(PlatformCompat.INPUT_INJECTION_DENIED, failure.getCause());
+            }
+            throw failure;
+        }
+    }
+
+    private void injectInputEventWithRetry(InputEvent event, int mode) throws Exception {
+        Exception last = null;
+        for (int i = 0; i < INJECT_MAX_ATTEMPTS; i++) {
+            try {
+                if (injectInputEventOnce(event, mode)) return;
+                last = new IllegalStateException("injectInputEvent returned false");
+            } catch (Exception e) {
+                last = e;
+            }
+            SystemClock.sleep(INJECT_RETRY_MS);
+        }
+        throw last != null ? last : new IllegalStateException("injectInputEvent returned false");
+    }
+
+    private boolean fail(String detail) {
+        lastError = detail == null ? "operation failed" : detail;
+        Log.e(TAG, lastError);
+        if (!"READY".equals(status)) {
+            status = "ERROR";
+        }
+        return false;
+    }
+
+    private static String safeMessage(Throwable t) {
+        String msg = t.getMessage();
+        return msg == null || msg.isEmpty() ? t.getClass().getSimpleName() : msg;
+    }
+
+    private static final class CapturedFrame implements AutoCloseable {
+        final Image image;
+        final int width;
+        final int height;
+        final long atMs;
+        private byte[] cachedJpeg;
+
+        CapturedFrame(Image image, int width, int height, long atMs) {
+            this.image = image;
+            this.width = width;
+            this.height = height;
+            this.atMs = atMs;
+        }
+
+        synchronized byte[] jpeg(int maxWidth, int quality) {
+            if (cachedJpeg != null) return cachedJpeg;
+            Image.Plane[] planes = image.getPlanes();
+            if (planes == null || planes.length == 0) return null;
+            ByteBuffer buffer = planes[0].getBuffer().duplicate();
+            buffer.rewind();
+            int pixelStride = planes[0].getPixelStride();
+            int rowStride = planes[0].getRowStride();
+            int rowPadding = rowStride - pixelStride * width;
+            int bitmapWidth = width + Math.max(rowPadding / Math.max(pixelStride, 1), 0);
+            Bitmap source = Bitmap.createBitmap(bitmapWidth, height, Bitmap.Config.ARGB_8888);
+            source.copyPixelsFromBuffer(buffer);
+            if (bitmapWidth != width) {
+                Bitmap cropped = Bitmap.createBitmap(source, 0, 0, width, height);
+                source.recycle();
+                source = cropped;
+            }
+            int targetWidth = Math.min(width, Math.max(maxWidth, 1));
+            int targetHeight = Math.max(1, Math.round(height * (targetWidth / (float) width)));
+            Bitmap scaled = targetWidth == width ? source : Bitmap.createScaledBitmap(source, targetWidth, targetHeight, true);
+            try {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                scaled.compress(Bitmap.CompressFormat.JPEG, quality, out);
+                cachedJpeg = out.toByteArray();
+                return cachedJpeg;
+            } finally {
+                if (scaled != source) scaled.recycle();
+                source.recycle();
+            }
+        }
+
+        @Override
+        public void close() {
+            image.close();
+        }
+    }
+}

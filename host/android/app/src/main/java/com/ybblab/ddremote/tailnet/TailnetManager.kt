@@ -1,0 +1,347 @@
+// SPDX-FileCopyrightText: 2026 ybblab
+// SPDX-License-Identifier: Apache-2.0
+
+package com.ybblab.ddremote.tailnet
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.os.Build
+import android.os.SystemClock
+import android.util.Log
+import com.ybblab.ddremote.vault.KeystoreVault
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONObject
+import java.io.File
+import java.net.NetworkInterface
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.SecureRandom
+import kotlin.concurrent.thread
+
+/** What the embedded Tailscale node is doing, as the app shows it. */
+data class TailnetState(
+    val status: Status = Status.OFF,
+    val loginUrl: String? = null,
+    val addresses: List<String> = emptyList(),
+    val dnsName: String = "",
+    val message: String = "",
+) {
+    enum class Status { OFF, UNAVAILABLE, STARTING, NEEDS_LOGIN, RUNNING, ERROR }
+    val address: String? get() = addresses.firstOrNull { it.startsWith("100.") }
+}
+
+/** Turns one line of the helper's output into the next state. Unknown or broken lines change nothing. */
+internal fun TailnetState.after(line: String): TailnetState {
+    val event = runCatching { JSONObject(line) }.getOrNull() ?: return this
+    return when (event.optString("type")) {
+        "state" -> when (event.optString("state")) {
+            "NeedsLogin" -> copy(status = TailnetState.Status.NEEDS_LOGIN, message = "")
+            "Running" -> if (status == TailnetState.Status.RUNNING) this else copy(status = TailnetState.Status.STARTING, loginUrl = null)
+            "Starting", "NoState" -> if (status == TailnetState.Status.RUNNING) this else copy(status = TailnetState.Status.STARTING)
+            else -> this
+        }
+        "login" -> copy(status = TailnetState.Status.NEEDS_LOGIN, loginUrl = event.optString("url").takeIf { it.startsWith("https://") })
+        "up" -> {
+            val ips = event.optJSONArray("ips")
+            copy(
+                status = TailnetState.Status.RUNNING,
+                loginUrl = null,
+                addresses = List(ips?.length() ?: 0) { ips!!.getString(it) },
+                dnsName = event.optString("dns").trimEnd('.'),
+                message = "",
+            )
+        }
+        "error" -> copy(status = TailnetState.Status.ERROR, message = event.optString("message").take(200))
+        else -> this
+    }
+}
+
+/**
+ * Runs Tailscale inside the app, in user space: no VPN permission, no Tailscale app. The helper is a small
+ * native program we ship (see tsnet-helper); it joins the owner's tailnet and forwards the tailnet port to this
+ * app's server, which still wants the pairing token. Signing in is a link the owner opens once.
+ */
+class TailnetManager(
+    private val context: Context,
+    private val bridgeSecret: ByteArray,
+) {
+    private val prefs = context.getSharedPreferences("remote_settings", Context.MODE_PRIVATE)
+    private val helper get() = File(context.applicationInfo.nativeLibraryDir, "libtsnet.so")
+    private val _state = MutableStateFlow(TailnetState(if (helper.canExecute()) TailnetState.Status.OFF else TailnetState.Status.UNAVAILABLE))
+    val state: StateFlow<TailnetState> = _state.asStateFlow()
+    @Volatile private var process: Process? = null
+    @Volatile private var wanted = false
+    private var nextStartAt = 0L
+
+    /** The owner's choice; the node runs only while this is on. */
+    var enabled: Boolean
+        get() = prefs.getBoolean(KEY_ENABLED, false)
+        set(value) {
+            prefs.edit().putBoolean(KEY_ENABLED, value).apply()
+            if (value) start() else stop()
+        }
+
+    val available: Boolean get() = helper.canExecute()
+
+    /** Called when someone else's device in the tailnet (or a tagged server) reached the port and was turned away. */
+    @Volatile var onPeerRejected: (() -> Unit)? = null
+
+    /**
+     * The 32-byte key the helper seals its Tailscale state (node and machine keys, login) with. It is kept on disk
+     * only sealed by [KeystoreVault]; when that cannot be opened (the app was reinstalled, the files came from
+     * another phone) a new key replaces it and the helper, unable to read the old state, signs in again.
+     */
+    private val stateKey: ByteArray by lazy {
+        val vaultDir = File(context.noBackupFilesDir, "vault")
+        val vault = KeystoreVault(vaultDir, STATE_KEY_NAME)
+        val file = File(vaultDir, "$STATE_KEY_NAME.sealed")
+        runCatching { vault.open(file.readBytes()).takeIf { it.size == 32 } }.getOrNull() ?: ByteArray(32).also { raw ->
+            SecureRandom().nextBytes(raw)
+            vaultDir.mkdirs()
+            val temporary = File.createTempFile("$STATE_KEY_NAME-", ".tmp", vaultDir)
+            try {
+                temporary.writeBytes(vault.seal(raw))
+                Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
+            } finally {
+                temporary.delete()
+            }
+        }
+    }
+
+    @Synchronized fun start(localServer: String = "127.0.0.1:47820") {
+        if (!available) { _state.value = TailnetState(TailnetState.Status.UNAVAILABLE); return }
+        if (!enabled || process?.isAlive == true) return
+        val stateKey = try {
+            stateKey
+        } catch (error: Exception) {
+            Log.w(TAG, "could not open the state key", error)
+            _state.value = TailnetState(TailnetState.Status.ERROR, message = error.javaClass.simpleName)
+            return
+        }
+        wanted = true
+        nextStartAt = SystemClock.elapsedRealtime() + RESTART_DELAY_MS
+        _state.value = TailnetState(TailnetState.Status.STARTING)
+        val dir = File(context.filesDir, "tailnet").apply { mkdirs() }
+        publishInterfaces(dir) // the helper reads this file as soon as it starts
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        val defaultRoute = connectivity?.activeNetwork?.let { connectivity.getLinkProperties(it)?.interfaceName }.orEmpty()
+        val child = try {
+            ProcessBuilder(
+                helper.absolutePath, "-dir", dir.absolutePath, "-hostname", deviceName(), "-forward", localServer,
+                "-default-interface", defaultRoute,
+            )
+                .redirectError(File("/dev/null"))
+                .start()
+        } catch (error: Exception) {
+            Log.w(TAG, "could not start the helper", error)
+            _state.value = TailnetState(TailnetState.Status.ERROR, message = error.javaClass.simpleName)
+            return
+        }
+        process = child
+        // The first line, over stdin (never argv): the key that seals the helper's Tailscale state, and the
+        // per-process bridge secret so RemoteHttpServer rejects other local apps.
+        tellHelper(
+            JSONObject().put("cmd", "init")
+                .put("stateKey", stateKey.hex())
+                .put("secret", bridgeSecret.hex())
+                .toString(),
+        )
+        // Re-read after spawning in case a registered callback ran while there was no helper.
+        refreshNetwork(dir, connectivity)
+        watchNetwork(dir)
+        thread(name = "tailnet-interfaces", isDaemon = true) {
+            while (process === child && child.isAlive) {
+                Thread.sleep(INTERFACE_POLL_MS)
+                publishInterfaces(dir)
+            }
+        }
+        thread(name = "tailnet-reader", isDaemon = true) {
+            try {
+                child.inputStream.bufferedReader().forEachLine { line ->
+                    synchronized(this) {
+                        if (process !== child) return@forEachLine
+                        if (line.contains("\"peer_rejected\"")) onPeerRejected?.invoke()
+                        _state.value = _state.value.after(line)
+                    }
+                }
+            } catch (error: Exception) {
+                if (process === child) Log.w(TAG, "could not read from the helper", error)
+            }
+            synchronized(this) {
+                if (process !== child) return@thread
+                child.destroy()
+                process = null
+                nextStartAt = SystemClock.elapsedRealtime() + RESTART_DELAY_MS
+                _state.value = _state.value.copy(status = TailnetState.Status.ERROR, message = "stopped")
+            }
+            Thread.sleep(RESTART_DELAY_MS)
+            maintainConnection(localServer)
+        }
+    }
+
+    /** Also covers a helper that failed to spawn and never had a reader to schedule a restart. */
+    @Synchronized internal fun maintainConnection(localServer: String = "127.0.0.1:47820") {
+        if (wanted && enabled && process?.isAlive != true && SystemClock.elapsedRealtime() >= nextStartAt) start(localServer)
+    }
+
+    @Synchronized fun stop() {
+        wanted = false
+        unwatchNetwork()
+        val child = process ?: run {
+            _state.value = TailnetState(if (available) TailnetState.Status.OFF else TailnetState.Status.UNAVAILABLE)
+            return
+        }
+        process = null
+        terminateProcess(child)
+        _state.value = TailnetState(TailnetState.Status.OFF)
+    }
+
+    private fun terminateProcess(child: Process) {
+        runCatching { child.outputStream.close() } // the helper exits when its stdin closes
+        runCatching { child.destroy() }
+        thread(name = "tailnet-reap", isDaemon = true) {
+            if (runCatching { !child.waitFor(1_000L, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrDefault(false)) {
+                runCatching { child.destroyForcibly() }
+            }
+        }
+    }
+
+    /**
+     * Signs this phone out of its tailnet (it leaves the account) and starts again with a fresh login, so the
+     * owner can sign in with the account the controllers use.
+     */
+    fun signOut() {
+        val child: Process?
+        synchronized(this) {
+            wanted = false
+            child = process
+            process = null
+        }
+        _state.value = TailnetState(TailnetState.Status.STARTING)
+        thread(name = "tailnet-sign-out", isDaemon = true) {
+            if (child != null) {
+                runCatching {
+                    child.outputStream.write("{\"cmd\":\"logout\"}\n".toByteArray())
+                    child.outputStream.flush()
+                }
+                runCatching { child.waitFor(LOGOUT_WAIT_S, java.util.concurrent.TimeUnit.SECONDS) }
+                runCatching { child.destroy() }
+                if (runCatching { !child.waitFor(1_000L, java.util.concurrent.TimeUnit.MILLISECONDS) }.getOrDefault(false)) {
+                    runCatching { child.destroyForcibly() }
+                }
+            }
+            File(context.filesDir, "tailnet").deleteRecursively()
+            lastInterfaces = ""
+            if (enabled) start() else _state.value = TailnetState(TailnetState.Status.OFF)
+        }
+    }
+
+    /**
+     * Android hides the interface list from native code, so we write it for the helper: name, index, MTU, up,
+     * and every address with its prefix length. Rewritten only when it changes.
+     */
+    private var lastInterfaces = ""
+    private var defaultInterface = ""
+    private val publishLock = Any()
+    private fun publishInterfaces(dir: File, route: String? = null, force: Boolean = false): Unit = synchronized(publishLock) {
+        val routeChanged = route != null && route != defaultInterface
+        if (route != null) defaultInterface = route
+        val interfacesChanged = runCatching {
+            val entries = org.json.JSONArray()
+            val all = NetworkInterface.getNetworkInterfaces() ?: return@runCatching false
+            for (nif in all) {
+                val addrs = org.json.JSONArray()
+                nif.interfaceAddresses.forEach { a ->
+                    val host = a.address.hostAddress?.substringBefore('%') ?: return@forEach
+                    addrs.put("$host/${a.networkPrefixLength}")
+                }
+                entries.put(
+                    JSONObject().put("name", nif.name).put("index", nif.index).put("mtu", nif.mtu.coerceAtLeast(576))
+                        .put("up", nif.isUp).put("loopback", nif.isLoopback).put("addrs", addrs),
+                )
+            }
+            val text = entries.toString()
+            if (text == lastInterfaces) return@runCatching false
+            val snapshot = File(dir, "interfaces.json.tmp").apply { writeText(text) }
+            if (!snapshot.renameTo(File(dir, "interfaces.json"))) return@runCatching false
+            lastInterfaces = text
+            true
+        }.getOrDefault(false)
+        if (routeChanged || interfacesChanged || force) {
+            tellHelper(JSONObject().put("cmd", "network").put("defaultInterface", defaultInterface).toString())
+        }
+    }
+
+    private fun refreshNetwork(dir: File, connectivity: ConnectivityManager?) {
+        val network = connectivity?.activeNetwork
+        val route = network?.let { connectivity.getLinkProperties(it)?.interfaceName }.orEmpty()
+        publishInterfaces(dir, route, force = true)
+    }
+
+    private fun tellHelper(line: String) {
+        val child = process ?: return
+        synchronized(child) {
+            runCatching {
+                child.outputStream.write((line + "\n").toByteArray())
+                child.outputStream.flush()
+            }
+        }
+    }
+
+    /**
+     * Wi-Fi to mobile data and back: Android tells the app, not the helper, so publish the new interfaces and
+     * tell the helper right away; otherwise it notices only on its own slow poll and the tunnel stalls meanwhile.
+     */
+    @Volatile private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private fun watchNetwork(dir: File) {
+        if (networkCallback != null) return
+        val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            private var lastNetwork: Network? = null
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                val switched = lastNetwork != network
+                lastNetwork = network
+                publishInterfaces(dir, linkProperties.interfaceName.orEmpty(), force = switched)
+                if (switched) thread(isDaemon = true) {
+                    Thread.sleep(NETWORK_SETTLE_MS)
+                    if (networkCallback === this) publishInterfaces(dir)
+                }
+            }
+
+            override fun onLost(network: Network) {
+                if (lastNetwork != network) return
+                lastNetwork = null
+                publishInterfaces(dir, "", force = true)
+            }
+        }
+        if (runCatching { connectivity.registerDefaultNetworkCallback(callback) }.isSuccess) networkCallback = callback
+    }
+
+    private fun unwatchNetwork() {
+        val callback = networkCallback ?: return
+        networkCallback = null
+        runCatching { context.getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
+    }
+
+    private fun ByteArray.hex(): String = joinToString("") { "%02x".format(it) }
+
+    private fun deviceName(): String {
+        val model = Build.MODEL.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(30)
+        return if (model.isEmpty()) "dd-remote-phone" else "dd-remote-$model"
+    }
+
+    private companion object {
+        private const val NETWORK_SETTLE_MS = 1_500L
+        private const val LOGOUT_WAIT_S = 12L
+        const val TAG = "RemoteTailnet"
+        const val STATE_KEY_NAME = "tailnet-state"
+        const val KEY_ENABLED = "tailnet_enabled"
+        const val RESTART_DELAY_MS = 5_000L
+        const val INTERFACE_POLL_MS = 5_000L
+    }
+}

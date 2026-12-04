@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: 2026 ybblab -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <string name="update_check">Check for updates</string>
+    <string name="update_auto">Automatically check for updates</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_available">Version %1$s available</string>
+    <string name="update_current">You’re up to date</string>
+    <string name="update_no_release">No stable release yet</string>
+    <string name="update_no_asset">The new release has no package for this device</string>
+    <string name="update_unsupported">Updates are unavailable in this build</string>
+    <string name="update_network">Could not reach GitHub. Tap to retry.</string>
+    <string name="update_invalid">Invalid release information. Tap to retry.</string>
+    <string name="update_title">DD-Remote %1$s is available</string>
+    <string name="update_progress">Downloading %1$d%%</string>
+    <string name="update_progress_retry">Downloading %1$d%% · Attempt %2$d</string>
+    <string name="update_download_failed">Download failed. Check your connection and available space, then try again.</string>
+    <string name="update_integrity">Verification failed. The downloaded file was discarded.</string>
+    <string name="update_invalid_apk">The APK does not match the installed app’s package, signing key or version, or is incompatible with this device.</string>
+    <string name="update_permission">Allow this app to install unknown apps, then return and choose Install update.</string>
+    <string name="update_open_failed">Could not open the installer. Try again.</string>
+    <string name="update_ready">Downloaded and verified.</string>
+    <string name="update_install">Install update</string>
+    <string name="update_download">Download update</string>
+    <string name="update_retry">Retry download</string>
+    <string name="update_cancel">Cancel download</string>
+    <string name="update_later">Later</string>
+    <string name="update_close">Close</string>
+</resources>

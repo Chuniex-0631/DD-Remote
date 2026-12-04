@@ -1,0 +1,289 @@
+/* SPDX-FileCopyrightText: 2026 ybblab
+   SPDX-License-Identifier: Apache-2.0
+
+   DD-Remote's web look, aligned with the phone app: one light appearance only, an airy off-white canvas with
+   soft-shadow white cards, delicate typography, inset hairlines, and restrained colour reserved for live state
+   and focus.
+   The builds copy this file next to the controller page (controller/web) and the desktop app's pages
+   (controller/core/shell); edit it here only. */
+
+:root{
+  --canvas:#F5F6F8;
+  --card:#FFFFFF; --float:#FFFFFF; --raised:#ECEEF2;
+  --ink:#16181D; --ink2:#68707E; --ink3:rgba(104,112,126,.68);
+  --fill:rgba(22,24,29,.048); --track:rgba(22,24,29,.065); --switch-off:rgba(22,24,29,.16); --hover:rgba(22,24,29,.075);
+  --line:rgba(22,24,29,.065);
+  --card-border:rgba(16,24,40,.048);
+  --card-shadow:0 1px 2px rgba(16,24,40,.04),0 4px 14px rgba(16,24,40,.028);
+  --bar-bg:rgba(247,248,250,.86);
+  --thumb:#FFFFFF; --thumb-shadow:0 1px 3px rgba(16,24,40,.12),0 0 0 .5px rgba(16,24,40,.05);
+  --ok:#22A06B; --ok-soft:rgba(34,160,107,.12);
+  --warn:#D98218; --warn-soft:rgba(217,130,24,.12);
+  --err:#E0484D; --err-soft:rgba(224,72,77,.10);
+  --focus:#2563EB; --focus-soft:rgba(37,99,235,.12);
+  --live-start:#FFFFFF; --live-end:#F2F8F7; --live-glow:rgba(34,160,107,.12); --live-glow-blue:rgba(37,99,235,.08); --live-border:rgba(22,24,29,.065);
+  --r-small:7px; --r-control:9px; --r-card:14px; --r-large:12px;
+  --w-medium:500; --w-semi:600;
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","HarmonyOS Sans SC","Microsoft YaHei UI","Segoe UI",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono",SFMono-Regular,Menlo,Consolas,monospace;
+  color-scheme:light;
+}
+/* Type scale: page 18, large 16, title/body 13.5, small 12, caption 11. Delicate, airy, never oversized. */
+.t-page{font-size:18px;line-height:24px;font-weight:var(--w-semi);letter-spacing:-.015em;margin:0}
+.t-large{font-size:16px;line-height:22px;font-weight:var(--w-semi);letter-spacing:-.01em;margin:0}
+.t-title{font-size:13.5px;line-height:19px;font-weight:var(--w-semi);margin:0}
+.t-body{font-size:13.5px;line-height:19px;margin:0}
+.t-small{font-size:12px;line-height:16px;color:var(--ink2);margin:0;font-variant-numeric:tabular-nums}
+.t-caption{font-size:11px;line-height:14px;font-weight:var(--w-medium);color:var(--ink2);margin:0;font-variant-numeric:tabular-nums}
+
+/* A group: small quiet title outside the card, soft-elevation card, helpful note underneath. */
+.g-title{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding:0 4px 7px 14px;
+  font-size:11.5px;line-height:15px;font-weight:var(--w-medium);color:var(--ink2);margin:0}
+.g-title .aside{font-weight:var(--w-medium)}
+.g-foot{font-size:11.5px;line-height:16px;color:var(--ink2);margin:7px 14px 0}
+.g-foot:empty{display:none}
+.card{background:var(--card);border-radius:var(--r-card);border:.5px solid var(--card-border);box-shadow:var(--card-shadow);overflow:hidden}
+.card.pad{padding:4px}
+
+/* A row: quiet icon tile, title over subtitle, trailing value or chevron. Hairlines align cleanly with text. */
+.row{position:relative;display:flex;align-items:center;gap:11px;width:100%;min-height:46px;padding:9px 14px;border:0;margin:0;
+  background:transparent;color:var(--ink);text-align:left;font:inherit;transition:background .12s}
+.row+.row::before{content:"";position:absolute;top:0;left:55px;right:14px;border-top:.5px solid var(--line)}
+.row.no-tile+.row::before,.row+.row.no-tile::before{left:14px}
+button.row{cursor:pointer}
+button.row:hover:not(:disabled){background:var(--hover)}
+button.row:disabled{cursor:default}
+.tile{flex:none;width:30px;height:30px;border-radius:var(--r-control);background:var(--fill);display:grid;place-items:center;color:var(--ink)}
+.tile svg,.icon{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+.row .text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.row .text .t-body{font-weight:var(--w-medium);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .text .t-small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:6px}
+.row .value{flex:none;font-size:12px;color:var(--ink2);max-width:144px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row .chev{flex:none;width:13px;height:13px;fill:none;stroke:var(--ink3);stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.row.danger{color:var(--err)}
+.dot{width:6px;height:6px;border-radius:50%;background:var(--ink3);flex:none;display:inline-block}
+.dot.ok{background:var(--ok)}
+.dot.warn{background:var(--warn)}
+.dot.err{background:var(--err)}
+.badge{flex:none;font-size:11px;line-height:14px;font-weight:var(--w-medium);color:var(--ink2);background:var(--fill);padding:2px 8px;border-radius:999px}
+.badge.ok{color:var(--ok);background:var(--ok-soft)}
+.badge.warn{color:var(--warn);background:var(--warn-soft)}
+.badge.err{color:var(--err);background:var(--err-soft)}
+.tile.ok{background:var(--ok-soft);color:var(--ok)}
+.tile.warn{background:var(--warn-soft);color:var(--warn)}
+.tile.err{background:var(--err-soft);color:var(--err)}
+
+/* Status pill with subtle pulsing dot, matching the phone Home screen's LiveDot & StatusPill. */
+.status-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;font-size:11.5px;line-height:14px;font-weight:var(--w-medium);
+  color:var(--ink2);background:var(--fill);white-space:nowrap}
+.status-pill.ok{color:var(--ok);background:var(--ok-soft)}
+.status-pill.warn{color:var(--warn);background:var(--warn-soft)}
+.status-pill.err{color:var(--err);background:var(--err-soft)}
+.live-dot{position:relative;width:10px;height:10px;display:grid;place-items:center;flex:none}
+.live-dot::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+.live-dot.pulse::after{content:"";position:absolute;inset:0;border-radius:50%;background:currentColor;opacity:0;animation:live-pulse 2.2s cubic-bezier(.15,.7,.3,1) infinite}
+@keyframes live-pulse{0%{transform:scale(.5);opacity:.44}100%{transform:scale(1.15);opacity:0}}
+
+/* Info panel: subtle inset surface for read-only specs and verification codes (matches Android InfoPanel). */
+.info-panel{border-radius:var(--r-card);background:var(--fill);border:.5px solid var(--card-border);overflow:hidden}
+.info-item{position:relative;display:flex;flex-direction:column;gap:3px;padding:11px 14px}
+.info-item:not([hidden])~.info-item:not([hidden])::before{content:"";position:absolute;top:0;left:14px;right:14px;border-top:.5px solid var(--line)}
+.info-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.info-label{font-size:11.5px;line-height:15px;font-weight:var(--w-medium);color:var(--ink2)}
+.info-value{font-size:13.5px;line-height:19px;font-weight:var(--w-semi);color:var(--ink);word-break:break-all}
+.info-value.mono{font-family:var(--mono);font-size:13px;letter-spacing:.06em;font-variant-numeric:tabular-nums;-webkit-user-select:text;user-select:text}
+.info-hint{font-size:11.5px;line-height:16px;color:var(--ink2)}
+
+/* Actions: crisp high-contrast primary, soft secondary, danger-soft, quiet text. */
+.btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;height:40px;padding:0 16px;border:0;border-radius:var(--r-large);
+  font:var(--w-semi) 13.5px/19px var(--sans);cursor:pointer;transition:opacity .12s,background .12s,transform .1s}
+.btn:active:not(:disabled){transform:scale(.99)}
+.btn.primary{background:var(--ink);color:var(--card)}
+.btn.primary:hover:not(:disabled){opacity:.88}
+.btn.secondary{background:var(--fill);color:var(--ink)}
+.btn.secondary:hover:not(:disabled){background:var(--hover)}
+.btn.danger-soft{background:var(--err-soft);color:var(--err)}
+.btn.danger-soft:hover:not(:disabled){opacity:.86}
+.btn:disabled{opacity:.45;cursor:default}
+.btn-text{border:0;background:transparent;color:var(--ink2);font:var(--w-medium) 12px/16px var(--sans);padding:5px 8px;border-radius:var(--r-small);cursor:pointer;
+  transition:color .12s,background .12s}
+.btn-text:hover{color:var(--ink);background:var(--fill)}
+button:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:1px}
+
+/* Segmented control: a sunken track and a soft raised thumb. */
+.seg{display:flex;gap:0;padding:3px;border-radius:var(--r-control);background:var(--track)}
+.seg button{flex:1;min-width:0;height:28px;padding:0 6px;border:0;border-radius:var(--r-small);background:transparent;color:var(--ink2);
+  font:var(--w-medium) 12px/16px var(--sans);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;transition:color .12s,background .12s}
+.seg button:hover{color:var(--ink)}
+.seg button[aria-checked="true"]{background:var(--thumb);color:var(--ink);font-weight:var(--w-semi);box-shadow:var(--thumb-shadow)}
+
+/* Numbered steps: quiet circular step index and clear text. */
+.steps{margin:0;padding:0;list-style:none;counter-reset:s;display:flex;flex-direction:column;gap:9px}
+.steps li{counter-increment:s;display:flex;align-items:center;gap:10px;font-size:13px;line-height:19px}
+.steps li::before{content:counter(s);flex:none;width:20px;height:20px;border-radius:50%;background:var(--fill);color:var(--ink2);
+  font:var(--w-medium) 11px/20px var(--sans);text-align:center}
+
+.field{height:38px;padding:0 12px;border:0;border-radius:var(--r-control);background:var(--fill);color:var(--ink);font:13.5px/19px var(--sans);
+  -webkit-user-select:text;user-select:text}
+.field:focus{outline:2px solid var(--focus);outline-offset:-1px}
+.field::placeholder{color:var(--ink3)}
+
+.spinner{width:18px;height:18px;border-radius:50%;border:2px solid var(--track);border-top-color:var(--ink);animation:spin .8s linear infinite;flex:none}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+/* Shared helpers & controls used across both the desktop shell and the controller page. */
+.muted{color:var(--ink2)}
+.row.offline{opacity:.52}
+.phone-row-art{flex:none;display:grid;place-items:center;width:30px;height:38px}
+
+.icon-btn{position:relative;flex:none;width:34px;height:34px;border:0;border-radius:999px;background:var(--fill);color:var(--ink);
+  display:grid;place-items:center;cursor:pointer;transition:background .12s,transform .1s}
+.icon-btn:hover{background:var(--hover)}
+.icon-btn:active{transform:scale(.94)}
+.icon-btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round}
+
+/* Selection list: flush left-aligned text and trailing right checkmark, matching Android SelectionRow. */
+.choices .row{min-height:44px}
+.choices .row+.row::before{left:14px}
+.choices .check{position:relative;flex:none;width:16px;height:16px}
+.choices .check::after{content:"";position:absolute;left:3px;top:4px;width:9px;height:5px;border-left:1.8px solid transparent;border-bottom:1.8px solid transparent;
+  transform:rotate(-45deg)}
+.choices .row[aria-checked="true"] .check::after{border-color:var(--ink)}
+.choices .row[aria-checked="true"] .t-body{font-weight:var(--w-semi)}
+.choices .value{font-variant-numeric:tabular-nums}
+
+/* Comfortable density for the controller home and grouped settings. */
+.readable-ui{
+  --ui-body:15px; --ui-support:13px; --ui-caption:12px;
+  --ui-heading:18px; --ui-page:21px; --ui-row:54px; --ui-touch:44px;
+}
+.readable-ui .t-page{font-size:var(--ui-page);line-height:1.25}
+.readable-ui .t-large{font-size:var(--ui-heading);line-height:1.3}
+.readable-ui :is(.t-body,.t-title,.info-value){font-size:var(--ui-body);line-height:1.4}
+.readable-ui :is(.t-small,.g-title,.g-foot,.info-label,.info-hint,.row .value){font-size:var(--ui-support);line-height:1.4}
+.readable-ui :is(.t-caption,.badge,.kbd){font-size:var(--ui-caption);line-height:1.35}
+.readable-ui :is(.seg button,.status-pill){font-size:var(--ui-support);line-height:1.35}
+.readable-ui .row{min-height:var(--ui-row)}
+.readable-ui :is(.btn,.btn-text){font-size:var(--ui-body);line-height:1.35;min-height:var(--ui-touch)}
+.readable-ui .btn{height:auto;padding-block:8px}
+.readable-ui .seg button{min-height:34px;height:auto;padding-block:5px;white-space:normal}
+.readable-ui :is(.card,.info-panel) button.row:focus-visible{outline-offset:-2px}
+
+.settings-layout{
+  --ui-body:16px; --ui-support:14px; --ui-caption:13px;
+  --settings-width:520px; --settings-inset:18px; --settings-gap:26px;
+}
+.desktop .settings-layout{
+  container:settings / inline-size;
+  --ui-body:14px; --ui-support:12px; --ui-caption:11px; --ui-row:46px;
+  --ui-heading:16px; --ui-page:18px;
+  --settings-nav-text:15px; --settings-stat-text:13px; --settings-stat-line:18px;
+  --settings-inset:16px; --settings-gap:20px;
+}
+.settings-nav{
+  flex:none;display:grid;grid-template-columns:minmax(64px,1fr) minmax(0,max-content) minmax(64px,1fr);
+  align-items:center;column-gap:8px;min-height:52px;width:100%;max-width:var(--settings-width,100%);margin:0 auto;
+}
+.settings-layout .settings-nav{padding:4px var(--settings-inset) 8px}
+/* Back on the leading edge, the title centred, Done on the trailing edge. */
+.settings-nav :is(.nav-back,.nav-done){min-height:var(--ui-touch,44px);border-radius:10px;color:var(--ink);font-size:var(--settings-nav-text,17px);line-height:22px;letter-spacing:-.01em}
+.settings-nav .nav-back{grid-area:1/1;justify-self:start;display:inline-flex;align-items:center;gap:2px;margin-inline-start:-10px;padding:0 8px 0 2px;font-weight:400}
+.settings-nav .nav-back .icon{flex:none;width:24px;height:24px;stroke-width:2}
+.settings-nav .nav-done{grid-area:1/3;justify-self:end;margin-inline-end:-8px;padding:0 8px;font-weight:var(--w-semi)}
+.settings-nav :is(.nav-back,.nav-done):hover{background:var(--hover);color:var(--ink)}
+.settings-title{grid-area:1/2;margin:0;font-size:var(--settings-nav-text,17px);line-height:22px;font-weight:var(--w-semi);letter-spacing:-.015em;text-align:center;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.settings-title:focus{outline:none}
+.settings-layout .card{box-shadow:none}
+.settings-layout .info-panel{background:var(--card)}
+.settings-layout .info-item{padding-block:12px;gap:4px}
+.settings-layout .info-value{word-break:normal;overflow-wrap:anywhere}
+.settings-layout .info-value.mono{font-size:var(--ui-body)}
+.settings-layout .g-title{padding-bottom:8px}
+.settings-layout .g-foot{margin-top:8px}
+.settings-layout .row .text :is(.t-body,.t-small){white-space:normal;overflow-wrap:anywhere}
+.settings-layout .row .text .t-body{font-weight:400}
+.settings-layout .choices .row[aria-checked="true"] .t-body{font-weight:var(--w-semi)}
+.settings-layout .row .value{max-width:40%;white-space:normal;overflow-wrap:anywhere;text-align:end}
+.settings-layout .row .website-address{flex:0 1 auto;max-width:none;white-space:nowrap;overflow-wrap:normal}
+.settings-layout .kbd{white-space:normal;overflow-wrap:anywhere;max-width:46%;text-align:end}
+
+.desktop .settings-layout .row{gap:8px;padding:7px 12px}
+.desktop .settings-layout :is(.row .tile,.row .phone-row-art){width:26px}
+.desktop .settings-layout .row .tile{height:26px}
+.desktop .settings-layout .row+.row::before{left:46px;right:12px}
+.desktop .settings-layout :is(.row.no-tile+.row,.row+.row.no-tile)::before{left:12px}
+
+@container settings (max-width:340px){
+  .settings-layout .settings-title{white-space:normal;overflow-wrap:anywhere}
+  .settings-layout .row:has(> .tile + .text + .value){
+    display:grid;grid-template-columns:auto minmax(0,1fr) auto;row-gap:2px
+  }
+  .settings-layout .row:has(> .tile + .text + .value) > .tile{grid-area:1/1/span 2}
+  .settings-layout .row:has(> .tile + .text + .value) > .value{
+    grid-area:2/2;max-width:none;white-space:normal;overflow-wrap:anywhere;text-align:start
+  }
+  .settings-layout .row:has(> .tile + .text + .value) > .value:empty{display:none}
+  .settings-layout .row:has(> .tile + .text + .value) > .chev{grid-area:1/3/span 2}
+}
+@container settings (max-width:280px){
+  .settings-nav:has(> .nav-back:not([hidden])){grid-template-columns:repeat(2,minmax(0,1fr))}
+  .settings-nav:has(> .nav-back:not([hidden])) .nav-done{grid-area:1/2}
+  .settings-nav:has(> .nav-back:not([hidden])) .settings-title{grid-area:2/1/auto/-1}
+}
+
+/* Device specifications use the same inset surface and compact rows as Android InfoPanel. */
+.settings-layout .device-info .info-panel{background:var(--fill);padding-block:1px}
+.settings-layout .device-info .info-item{padding-block:11px;gap:2px}
+.settings-layout .device-info :is(.g-title,.info-label){font-size:11px;line-height:14px}
+.settings-layout .device-info .g-title{padding-bottom:7px}
+.settings-layout .device-info .info-value{font-size:13.5px;line-height:19px}
+
+/* Toggle switch: crisp off-track contrast aligned with Android RemoteSwitch. */
+.switch{position:relative;flex:none;width:38px;height:22px;border-radius:999px;background:var(--switch-off);
+  transition:background .16s ease}
+.switch::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;
+  background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.22);transition:transform .16s ease}
+[role="switch"][aria-checked="true"] .switch{background:var(--ink)}
+[role="switch"][aria-checked="true"] .switch::after{transform:translateX(16px)}
+[role="switch"]:disabled{opacity:.48}
+
+.kbd{flex:none;font:var(--w-medium) 11.5px/16px var(--mono);color:var(--ink2);background:var(--fill);padding:3px 8px;border-radius:var(--r-small);
+  border:.5px solid var(--card-border);font-variant-numeric:tabular-nums}
+
+.about-hero{display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px;padding:10px 0 18px}
+.about-logo{width:64px;height:64px;display:block;border-radius:16px;margin-bottom:8px;box-shadow:var(--card-shadow)}
+
+.privacy-intro{margin-bottom:12px;padding:0 2px;line-height:18px}
+.privacy-list .info-item{gap:5px;padding:13px 14px}
+.privacy-list .info-value{font-size:13.5px}
+.privacy-list .info-hint{font-size:12.5px;line-height:18px}
+
+/* An Android device drawn as a small silver phone showing its virtual desktop wallpaper
+   (art-cobalt / obsidian / aurora / iris / sunset / glacier).
+   Used for device rows and the desktop app's hero card; .lg adds the clock line and app icons. */
+.device-art{--a:#0B1E48;--b:#1E4BC4;--c:#091738;--g:rgba(56,189,248,.52);--g2:rgba(129,140,248,.46);position:relative;flex:none;display:block;
+  width:22px;height:36px;border-radius:5.5px;background:linear-gradient(160deg,#FFFFFF 0%,#ECEEF2 100%);
+  box-shadow:0 0 0 .5px rgba(16,24,40,.16),0 1px 2px rgba(16,24,40,.06),0 4px 10px rgba(16,24,40,.06)}
+.device-art::before{content:"";position:absolute;inset:2px;border-radius:3.8px;
+  background:radial-gradient(circle at 22% 20%,var(--g),transparent 64%),
+    radial-gradient(circle at 84% 42%,var(--g2),transparent 64%),
+    linear-gradient(158deg,var(--a) 0%,var(--b) 56%,var(--c) 100%)}
+.device-art.art-obsidian{--a:#0B0E16;--b:#232C3E;--c:#0E121B;--g:rgba(226,232,240,.30);--g2:rgba(148,163,184,.26)}
+.device-art.art-aurora{--a:#061828;--b:#0E4E56;--c:#071F2A;--g:rgba(45,212,191,.50);--g2:rgba(56,189,248,.44)}
+.device-art.art-iris{--a:#120D2E;--b:#43238E;--c:#160F38;--g:rgba(129,140,248,.48);--g2:rgba(232,121,249,.46)}
+.device-art.art-sunset{--a:#1B1233;--b:#8C2754;--c:#2A1329;--g:rgba(244,63,94,.46);--g2:rgba(251,146,60,.52)}
+.device-art.art-glacier{--a:#223B5D;--b:#5180B0;--c:#2A4B74;--g:rgba(186,230,253,.56);--g2:rgba(216,180,254,.46)}
+.device-art.off{filter:grayscale(1);opacity:.5}
+.device-art.lg{width:48px;height:88px;border-radius:11px}
+.device-art.lg::before{inset:3px;border-radius:8.5px}
+/* clock line, search pill and two rows of app icons */
+.device-art.lg::after{content:"";position:absolute;left:10px;right:10px;top:14px;height:40px;
+  background:linear-gradient(rgba(255,255,255,.88),rgba(255,255,255,.88)) 50% 0/16px 3px no-repeat,
+    linear-gradient(rgba(255,255,255,.6),rgba(255,255,255,.6)) 50% 9px/100% 4px no-repeat,
+    linear-gradient(rgba(255,255,255,.88),rgba(255,255,255,.88)) 0 21px/7px 7px no-repeat,
+    linear-gradient(rgba(255,255,255,.6),rgba(255,255,255,.6)) 50% 21px/7px 7px no-repeat,
+    linear-gradient(rgba(255,255,255,.88),rgba(255,255,255,.88)) 100% 21px/7px 7px no-repeat,
+    linear-gradient(rgba(255,255,255,.88),rgba(255,255,255,.88)) 0 31px/7px 7px no-repeat,
+    linear-gradient(rgba(255,255,255,.6),rgba(255,255,255,.6)) 50% 31px/7px 7px no-repeat,
+    linear-gradient(rgba(255,255,255,.88),rgba(255,255,255,.88)) 100% 31px/7px 7px no-repeat}

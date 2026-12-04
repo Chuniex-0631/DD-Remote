@@ -1,0 +1,417 @@
+// SPDX-FileCopyrightText: 2026 ybblab
+// SPDX-License-Identifier: Apache-2.0
+
+package com.ybblab.ddremote
+
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
+import androidx.core.app.NotificationCompat
+import com.ybblab.ddremote.engine.IRemoteEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+
+/** The always-on, visible session with lockscreen virtual-display recovery and live viewer status. */
+class RemoteService : Service() {
+    private val executor = Executors.newSingleThreadScheduledExecutor()
+    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val serverLock = Any()
+    private val mainHandler = Handler(android.os.Looper.getMainLooper())
+    private val prefs by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
+    private var standbyWakeLock: PowerManager.WakeLock? = null
+    @Volatile private var server: RemoteHttpServer? = null
+    @Volatile private var intentionalStop = false
+    @Volatile private var destroyed = false
+    @Volatile private var activeControllers: List<String> = emptyList()
+    @Volatile private var keepReady = false
+    private var screenReceiverRegistered = false
+    private var recovery: ScheduledFuture<*>? = null
+    private var sessionEngine: IRemoteEngine? = null
+    private var engineLaunch: Job? = null
+    private var nextEngineLaunchAt = 0L
+    private val app get() = application as RemoteApp
+
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (destroyed || intentionalStop) return
+            val op = when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> "screen_locked"
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> "screen_unlocked"
+                else -> return
+            }
+            executor.execute {
+                if (!destroyed && !intentionalStop && app.bridge.ready()) {
+                    runCatching { app.bridge.call(op) }
+                }
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        NotificationGate.ensureChannels(this)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        registerReceiver(screenReceiver, filter)
+        screenReceiverRegistered = true
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_DISCONNECT) {
+            val sessionId = intent.getStringExtra(EXTRA_SESSION_ID).orEmpty()
+            if (sessionId.isNotEmpty()) {
+                SecurityAlerts.cancelConnected(this, sessionId)
+                executor.execute { disconnect(sessionId) }
+            }
+            return if (state == State.RUNNING || state == State.STARTING) START_STICKY else START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_CLOSE_APP) {
+            val packageName = intent.getStringExtra(EXTRA_PACKAGE).orEmpty()
+            if (packageName.isNotEmpty()) executor.execute { closeVirtualApp(packageName) }
+            return if (state == State.RUNNING || state == State.STARTING) START_STICKY else START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_RENOTIFY) {
+            // The owner swiped the session notification away (Android 14 allows it): it comes straight back.
+            if (state == State.RUNNING || state == State.STARTING) {
+                updateNotification()
+                return START_STICKY
+            }
+            if (server == null) stopSelf()
+            return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_STOP || intent?.action == ACTION_USER_STOP) {
+            stopSession(reason = null, fromNotification = intent.action == ACTION_USER_STOP)
+            return START_NOT_STICKY
+        }
+        if (!app.lock.isSet.value || (intent == null && (!prefs.getBoolean("active", false) || !app.sessions.enabled.value))) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        prefs.edit().putBoolean("active", true).apply()
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(NOTIFICATION_ID, notification())
+        }
+        if (prefs.getBoolean(KEEP_READY, false)) armStandby()
+        state = State.STARTING
+        if (recovery == null) {
+            recovery = executor.scheduleWithFixedDelay({ keepSessionRunning() }, 0, 2, TimeUnit.SECONDS)
+        } else if (server != null) state = State.RUNNING
+        return START_STICKY
+    }
+
+    private fun keepSessionRunning() {
+        if (destroyed || intentionalStop) return
+        if (!NotificationGate.ready(this)) {
+            mainHandler.post { if (!destroyed && !intentionalStop) stopSession(reason = STOP_REASON_NOTIFICATIONS) }
+            return
+        }
+        if (keepReady) app.tailnet.maintainConnection()
+        val engine = app.bridge.connectedEngine()
+        val currentServer = server
+        if (engine == null) {
+            sessionEngine = null
+            currentServer?.reportEngineRecovery()
+            retryMissingEngine()
+            return
+        }
+        nextEngineLaunchAt = 0L
+        try {
+            if (currentServer != null && sessionEngine === engine) {
+                val active = currentServer.hasActiveControllers()
+                if (!active && !currentServer.isDisplayActive()) return
+                val health = app.bridge.call("display_health").json
+                if (health.optBoolean("ok")) return
+                if (!active) {
+                    currentServer.releaseDisplayIfIdle(force = true)
+                    return
+                }
+                currentServer.reportEngineRecovery()
+                sessionEngine = null
+            }
+            if (currentServer != null && sessionEngine !== engine) {
+                currentServer.reportEngineRecovery()
+                sessionEngine = null
+            }
+            if (app.bridge.connectedEngine() !== engine) return
+            synchronized(serverLock) {
+                if (destroyed || intentionalStop) return
+                if (currentServer == null) {
+                    val replacement = RemoteHttpServer(
+                        context = applicationContext,
+                        bridge = app.bridge,
+                        trust = app.trust,
+                        lock = app.lock,
+                        log = app.connectionLog,
+                        appPolicy = app.appPolicy,
+                        rtcTransport = app.rtc,
+                        bridgeSecret = app.bridgeSecret,
+                        onActiveControllersChanged = { names -> mainHandler.post { controllersChanged(names) } },
+                        onControllerConnected = {
+                            mainHandler.post {
+                                if (!destroyed && !intentionalStop) {
+                                    armStandby()
+                                    updateNotification()
+                                }
+                            }
+                        },
+                    )
+                    try {
+                        replacement.start()
+                    } catch (error: Exception) {
+                        replacement.close()
+                        throw error
+                    }
+                    server = replacement
+                    mainHandler.post { app.lan.attach(replacement) }
+                    current = replacement
+                    startedAtMs = System.currentTimeMillis()
+                    app.connectionLog.append(ConnectionLog.Type.SERVICE_START)
+                } else {
+                    if (currentServer.hasActiveControllers()) {
+                        check(currentServer.ensureDisplayReady(allowDuringRecovery = true)) { "Virtual screen unavailable" }
+                    }
+                    currentServer.resumeAfterEngineRecovery()
+                }
+                sessionEngine = engine
+                state = State.RUNNING
+                updateNotification()
+            }
+        } catch (error: Exception) {
+            if (destroyed || intentionalStop) return
+            android.util.Log.w("DDRemote", "Remote session engine recovery failed", error)
+            if (currentServer == null && app.bridge.connectedEngine() === engine) {
+                state = State.FAILED
+                prefs.edit().putBoolean("active", false).remove(KEEP_READY).apply()
+                stopSelf()
+            }
+        }
+    }
+
+    private fun retryMissingEngine() {
+        val now = SystemClock.elapsedRealtime()
+        if (nextEngineLaunchAt == 0L) {
+            // Give the shell supervisor the first attempt before asking the configured shell to start it.
+            nextEngineLaunchAt = now + SUPERVISOR_GRACE_MS
+            return
+        }
+        if (now < nextEngineLaunchAt || engineLaunch?.isActive == true || !app.accessController.state.value.ready) return
+        nextEngineLaunchAt = now + ENGINE_LAUNCH_RETRY_MS
+        engineLaunch = engineScope.launch {
+            try {
+                if (!app.sessions.launchEngine()) android.util.Log.w("DDRemote", "Configured shell could not restart the engine")
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                android.util.Log.w("DDRemote", "Could not relaunch the remote engine", error)
+            }
+        }
+    }
+
+    /**
+     * Ends the session. [reason] is null when the owner stopped it, or why remote stopped by itself; the log keeps
+     * it, so the owner can tell later.
+     */
+    private fun stopSession(reason: String?, fromNotification: Boolean = false) {
+        if (intentionalStop) return
+        val recordStop = state == State.RUNNING || startedAtMs > 0L || reason != null
+        val ranMs = if (startedAtMs > 0L) (System.currentTimeMillis() - startedAtMs).coerceAtLeast(0L) else 0L
+        intentionalStop = true
+        server?.stopAccepting()
+        try {
+            if (fromNotification) app.sessions.markDisabledFromNotification()
+            if (fromNotification || reason == STOP_REASON_NOTIFICATIONS) app.tailnet.stop()
+            recovery?.cancel(false)
+            engineScope.cancel()
+            releaseStandby()
+            prefs.edit().putBoolean("active", false).remove(KEEP_READY).apply()
+        } finally {
+            stopSelf()
+        }
+        if (reason == STOP_REASON_NOTIFICATIONS) SecurityAlerts.stoppedForNotifications(this)
+        if (recordStop) {
+            app.scope.launch(Dispatchers.IO) {
+                val fields = org.json.JSONObject().put("durationMs", ranMs)
+                if (reason != null) fields.put("reason", reason)
+                runCatching { app.connectionLog.append(ConnectionLog.Type.SERVICE_STOP, fields) }
+                    .onFailure { android.util.Log.w("DDRemote", "Could not record that remote control stopped", it) }
+            }
+        }
+    }
+
+    /** Closes [packageName]'s windows on the virtual screen, from the camera/microphone/location notification. */
+    private fun closeVirtualApp(packageName: String) {
+        if (!app.bridge.ready()) return
+        runCatching {
+            val tasks = app.bridge.call("tasks").json.optJSONArray("tasks") ?: return
+            for (i in 0 until tasks.length()) {
+                val task = tasks.optJSONObject(i) ?: continue
+                val component = task.optString("component")
+                if (ComponentName.unflattenFromString(component)?.packageName != packageName) continue
+                app.bridge.call(org.json.JSONObject().put("op", "close_task").put("id", task.optInt("id")).put("component", component))
+            }
+        }.onFailure { android.util.Log.w("DDRemote", "Could not close the app on the virtual screen", it) }
+    }
+
+    private fun updateNotification() {
+        if (destroyed || intentionalStop) return
+        getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification())
+    }
+
+    private fun controllersChanged(names: List<String>) {
+        if (destroyed || intentionalStop) return
+        activeControllers = names
+        updateNotification()
+    }
+
+    // An authenticated controller enables standby until the user stops this foreground session.
+    @SuppressLint("WakelockTimeout")
+    private fun armStandby() {
+        if (keepReady) return
+        standbyWakeLock = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, STANDBY_WAKE_LOCK).apply { acquire() }
+        keepReady = true
+        if (!prefs.getBoolean(KEEP_READY, false)) prefs.edit().putBoolean(KEEP_READY, true).apply()
+    }
+
+    private fun releaseStandby() {
+        standbyWakeLock?.release()
+        standbyWakeLock = null
+        keepReady = false
+    }
+
+    private fun notification(): Notification {
+        val open = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val controllers = activeControllers
+        val body = when {
+            controllers.isNotEmpty() -> getString(R.string.notification_connected, controllers.joinToString(", "))
+            else -> getString(R.string.notification_waiting)
+        }
+        val stopPending = PendingIntent.getService(
+            this,
+            1,
+            Intent(this, RemoteService::class.java).setAction(ACTION_USER_STOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val renotify = PendingIntent.getService(
+            this,
+            2,
+            Intent(this, RemoteService::class.java).setAction(ACTION_RENOTIFY),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        // What the lock screen shows when the owner hides notification content there: that remote is on, never who.
+        val publicVersion = NotificationCompat.Builder(this, NotificationGate.CHANNEL_SESSION)
+            .setSmallIcon(R.drawable.ic_mark)
+            .setContentTitle(getString(R.string.notification_title))
+            .setContentText(getString(if (controllers.isNotEmpty()) R.string.notification_public_connected else R.string.notification_waiting))
+            .build()
+        return NotificationCompat.Builder(this, NotificationGate.CHANNEL_SESSION)
+            .setSmallIcon(R.drawable.ic_mark)
+            .setContentTitle(getString(R.string.notification_title))
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setContentIntent(open)
+            .setDeleteIntent(renotify)
+            .addAction(0, getString(R.string.ui_stop_remote), stopPending)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPublicVersion(publicVersion)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+    }
+
+    override fun onDestroy() {
+        releaseStandby()
+        if (screenReceiverRegistered) {
+            runCatching { unregisterReceiver(screenReceiver) }
+            screenReceiverRegistered = false
+        }
+        val previous = synchronized(serverLock) {
+            destroyed = true
+            val previous = server
+            previous?.stopAccepting()
+            server = null
+            current = null
+            previous
+        }
+        previous?.let {
+            app.lan.detach(it)
+            it.close()
+        }
+        if (intentionalStop) {
+            sendBroadcast(Intent(VirtualHomeActivity.ACTION_CLOSE).setPackage(packageName))
+            Thread({ runCatching { app.bridge.call("stop") } }, "remote-engine-stop").start()
+            startedAtMs = 0L
+            state = State.IDLE
+        }
+        executor.shutdownNow()
+        engineScope.cancel()
+        app.scope.launch(Dispatchers.IO) {
+            runCatching { app.sensitiveUse.endAll() }
+                .onFailure { android.util.Log.w("DDRemote", "Could not finish the sensitive-use log", it) }
+        }
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    enum class State { IDLE, STARTING, RUNNING, FAILED }
+
+    companion object {
+        const val ACTION_START = "com.ybblab.ddremote.START"
+        const val ACTION_STOP = "com.ybblab.ddremote.STOP"
+        const val ACTION_USER_STOP = "com.ybblab.ddremote.USER_STOP"
+        const val ACTION_DISCONNECT = "com.ybblab.ddremote.DISCONNECT"
+        const val ACTION_CLOSE_APP = "com.ybblab.ddremote.CLOSE_APP"
+        const val ACTION_RENOTIFY = "com.ybblab.ddremote.RENOTIFY"
+        const val EXTRA_SESSION_ID = "session_id"
+        const val EXTRA_PACKAGE = "package"
+        /** Why remote stopped by itself, as written in the log's "reason" field. */
+        const val STOP_REASON_NOTIFICATIONS = "notifications_off"
+        const val PREFS = "remote_session"
+        private const val KEEP_READY = "keep_ready"
+        private const val STANDBY_WAKE_LOCK = "DDRemote:SessionStandby"
+        private const val NOTIFICATION_ID = 8420
+        private const val SUPERVISOR_GRACE_MS = 8_000L
+        private const val ENGINE_LAUNCH_RETRY_MS = 20_000L
+        @Volatile var state = State.IDLE
+        /** When the running session started, for the elapsed time on the phone's screen. */
+        @Volatile var startedAtMs = 0L
+        @Volatile private var current: RemoteHttpServer? = null
+
+        fun viewers(): List<RemoteHttpServer.Viewer> = current?.viewers().orEmpty()
+
+        /** Ends one controller's connection; see [RemoteHttpServer.disconnect]. */
+        fun disconnect(sessionId: String) { current?.disconnect(sessionId) }
+    }
+}

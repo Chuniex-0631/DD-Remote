@@ -1,0 +1,414 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>DD-Remote</title>
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" href="shell.css">
+  <script src="qr-decoder.js" defer></script>
+  <script src="shell.js" defer></script>
+</head>
+<body>
+  <main id="controller-page" class="page readable-ui">
+    <div id="device-home">
+      <header class="topbar">
+        <img class="topbar-logo" src="logo.svg" alt="">
+        <span class="topbar-name" data-t="app">DD-Remote</span>
+        <p id="devices-refresh-status" class="topbar-status" role="status"></p>
+        <button id="refresh-devices" class="icon-btn" type="button" aria-label="Refresh devices" data-t-aria="refreshDevices" data-t-title="refreshDevices" aria-busy="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 4v5h-5M20 9a8 8 0 1 0 .1 5"/></svg>
+        </button>
+        <button id="open-prefs" class="icon-btn update-settings" type="button" aria-label="Settings" data-t-aria="settings" data-t-title="settings" aria-controls="prefs" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 3-.7 2.5-2 .9-2.4-.9-2 3.4 1.8 1.8v2.6L2.9 15l2 3.4 2.4-.9 2 .9.7 2.6h4l.7-2.6 2-.9 2.4.9 2-3.4-1.8-1.7v-2.6l1.8-1.8-2-3.4-2.4.9-2-.9L14 3z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </header>
+
+      <section id="phones" class="home-section" aria-labelledby="devices-heading">
+        <div class="home-head">
+          <h1 id="devices-heading" class="home-title" data-t="phonesTitle">My devices</h1>
+          <p id="home-summary" class="home-summary"></p>
+        </div>
+        <div id="empty-stage" class="empty-stage" hidden>
+          <span class="empty-art" aria-hidden="true"><span class="device-art lg off"></span></span>
+          <h2 class="empty-title" data-t="emptyTitle">No devices yet</h2>
+          <p class="empty-body" data-t="emptyBody">Install DD-Remote on your Android device and turn on Remote, then add it here.</p>
+        </div>
+        <div id="phones-card" class="card">
+          <div id="hero-card" class="hero-card" hidden>
+            <div class="hero-stage">
+              <div id="hero-art" class="hero-art" aria-hidden="true"></div>
+              <h2 id="hero-title" class="hero-title"></h2>
+              <p class="hero-status"><i id="hero-dot" class="hero-dot" aria-hidden="true"></i><span id="hero-status"></span></p>
+            </div>
+            <button id="hero-go" class="btn primary hero-go" type="button" data-t="connect" hidden>Connect</button>
+          </div>
+          <div id="phone-list" hidden></div>
+          <div id="discovered-phones" class="device-discovery" hidden>
+            <h3 id="discovered-heading" class="g-title" data-t="discoveredTitle">Discovered Android devices</h3>
+            <div id="discovered-list"></div>
+          </div>
+        </div>
+        <button id="add-device" class="add-device" type="button" aria-controls="add-device-page">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+          <span data-t="addDevice">Add device</span>
+        </button>
+      </section>
+      <p id="phones-error" class="g-foot error" role="alert"></p>
+    </div>
+
+    <section id="add-device-page" class="add-page" aria-labelledby="connection-heading" hidden>
+      <header class="settings-nav">
+        <button id="add-device-back" class="btn-text nav-back" type="button">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+          <span data-t="back">Back</span>
+        </button>
+        <h2 id="connection-heading" class="settings-title" data-t="addDevice" tabindex="-1">Add device</h2>
+      </header>
+      <div class="add-lead">
+        <span class="add-lead-art" aria-hidden="true">
+          <svg viewBox="0 0 72 40"><rect x="4" y="4" width="18" height="32" rx="4"/><path d="M11 31h4"/><rect x="44" y="7" width="24" height="17" rx="2.5"/><path d="M40 31h32"/><path d="M27 20h12" stroke-dasharray="2.5 3.5"/></svg>
+        </span>
+        <h3 class="add-lead-title" data-t="addLeadTitle">Choose how to connect</h3>
+        <p class="add-lead-body" data-t="addLeadBody">Either way works. Once added, the device shows up in My devices.</p>
+      </div>
+      <div class="methods">
+        <section class="card method" aria-labelledby="lan-title">
+          <div class="method-head">
+            <span class="method-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 8.5a14 14 0 0 1 18 0M6 12a9.5 9.5 0 0 1 12 0m-9 3.5a5 5 0 0 1 6 0m-3 3.5h.01"/></svg></span>
+            <h3 id="lan-title" class="method-title" data-t="lanTitle">Local network</h3>
+            <span class="method-tag" data-t="lanNoLogin">No sign-in</span>
+          </div>
+          <p class="method-body" data-t="lanSummary">On the same Wi-Fi, open Add device on the Android device and scan the QR code it shows.</p>
+          <div class="method-actions">
+            <button id="lan-camera" type="button" class="btn primary" data-t="lanScan">Scan QR code</button>
+            <button id="lan-image" type="button" class="btn secondary" data-t="lanImage">From image</button>
+          </div>
+          <input id="lan-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+          <video id="lan-preview" class="method-preview" autoplay muted playsinline hidden></video>
+          <p id="lan-status" class="method-message" role="status"></p>
+          <p class="method-note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/></svg><span data-t="lanNote">Works only on the same Wi-Fi. Once either device leaves that network, it can no longer connect.</span></p>
+        </section>
+
+        <section class="card method" aria-labelledby="tail-title">
+          <div class="method-head">
+            <span class="method-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg></span>
+            <h3 id="tail-title" class="method-title" data-t="tailTitle">Across networks</h3>
+            <span class="method-tag"><i id="tail-dot" class="dot" aria-hidden="true"></i><span id="tail-status"></span></span>
+          </div>
+          <p class="method-body" data-t="tailSummary">Connects even when the two devices are on different networks.</p>
+          <p id="tail-detail" class="method-message" role="status"></p>
+          <div id="tail-login" class="method-actions" hidden>
+            <button id="open-login" class="btn primary" type="button" data-t="signinOpen">Sign in to Tailscale</button>
+            <button id="copy-login" class="btn secondary" type="button" data-t="signinCopy">Copy sign-in link</button>
+          </div>
+          <button id="error-retry" class="btn primary method-retry" type="button" data-t="retry" hidden>Try again</button>
+          <div id="tail-download" class="method-links" hidden>
+            <button id="add-open-site" class="btn-text" type="button" data-t="addGetAndroid">Download Android app</button>
+            <button id="add-copy-site" class="btn-text" type="button" data-t="addCopySite">Copy download link</button>
+          </div>
+          <p class="method-note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/></svg><span data-t="tailNote">Keep both devices signed in to the same Tailscale account to use it remotely from anywhere.</span></p>
+        </section>
+      </div>
+    </section>
+  </main>
+
+  <aside id="pin-alert" class="prefs-sheet readable-ui" hidden role="dialog" aria-modal="true" aria-labelledby="pin-alert-heading">
+    <header class="prefs-bar">
+      <div class="prefs-head">
+        <h2 id="pin-alert-heading" class="t-page" data-t="pinAlertBar">Security check</h2>
+      </div>
+      <button id="pin-close" class="icon-btn" type="button" aria-label="Close" data-t-aria="close" data-t-title="close">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </header>
+    <div class="prefs-body">
+      <div class="card alert-hero">
+        <span id="pin-alert-icon" class="tile err lg"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3z"/><path d="M12 8.5v4.5M12 16h.01"/></svg></span>
+        <h3 id="pin-alert-title" class="t-large"></h3>
+        <p id="pin-alert-desc" class="t-small muted" data-t="pinAlertDesc">DD-Remote blocked this connection and sent no data. This happens after reinstalling the app on the Android device, or if another device answered at this address.</p>
+      </div>
+
+      <h3 class="g-title section-gap" data-t="pinCompareTitle">Verification codes</h3>
+      <div class="info-panel">
+        <div id="pin-old-row" class="info-item">
+          <span class="info-label" data-t="pinOldLabel">Previously trusted</span>
+          <span id="pin-old" class="info-value mono">–</span>
+        </div>
+        <div class="info-item">
+          <span class="info-label" data-t="pinNewLabel">Received just now</span>
+          <span id="pin-new" class="info-value mono">–</span>
+          <span id="pin-check-hint" class="info-hint" data-t="pinCheckHint">On your Android device, open DD-Remote › Settings › About › Advanced and verify that the verification code matches the new code above.</span>
+        </div>
+      </div>
+
+      <div class="pin-actions">
+        <button id="pin-cancel" class="btn primary" type="button" data-t="pinKeepBlocked">Keep blocked and go back</button>
+        <button id="pin-trust" class="btn danger-soft" type="button" data-t="pinTrustNew">I verified it — trust new key and connect</button>
+      </div>
+    </div>
+  </aside>
+
+  <dialog id="update-dialog" class="update-dialog readable-ui" aria-labelledby="update-title">
+    <div class="update-content">
+      <h2 id="update-title" class="t-large"></h2>
+      <p id="update-size" class="t-small"></p>
+      <div id="update-notes" class="update-notes t-body"></div>
+      <p id="update-instructions" class="t-small"></p>
+    </div>
+    <div class="update-status-area">
+      <progress id="update-progress" max="1" hidden></progress>
+      <p id="update-message" class="t-small" role="status"></p>
+    </div>
+    <div class="update-actions">
+      <button id="update-later" class="btn secondary" type="button" data-t="updateLater">Later</button>
+      <button id="update-action" class="btn primary" type="button">Download update</button>
+    </div>
+  </dialog>
+
+  <aside id="prefs" class="prefs-sheet readable-ui settings-layout" hidden aria-labelledby="prefs-title">
+    <header class="settings-nav">
+      <button id="prefs-back" class="btn-text nav-back" type="button" hidden>
+        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+        <span data-t="back">Back</span>
+      </button>
+      <button id="close-prefs" class="btn-text nav-done" type="button" data-t="done">Done</button>
+      <h2 id="prefs-title" class="settings-title" data-t="settings" tabindex="-1">Settings</h2>
+    </header>
+
+    <div id="prefs-root" class="prefs-body">
+      <div id="me-card" class="card me-card" hidden>
+        <span class="me-icon" aria-hidden="true"><svg id="me-icon" viewBox="0 0 48 48"><rect x="7" y="9" width="34" height="23" rx="3"/><path d="M3 37.5h42"/><path d="M20 37.5h8"/></svg></span>
+        <span class="me-text"><span id="me-name" class="t-large me-name"></span><span id="me-detail" class="t-small me-detail"></span></span>
+      </div>
+      <section class="pgroup">
+        <h3 class="g-title" data-t="groupAccount">Account &amp; security</h3>
+        <div class="card">
+          <div id="pref-account-row" class="row" hidden>
+            <span class="tile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c1.3-3.3 4-5 7-5s5.7 1.7 7 5"/></svg></span>
+            <span class="text"><span class="t-body">Tailscale</span><span id="pref-account-name" class="t-small"></span></span>
+            <button id="sign-out" class="btn-text danger-text" type="button" data-t="signOut">Sign out</button>
+          </div>
+          <button id="open-security" class="row" type="button">
+            <span class="tile"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3z"/><path d="m9.5 12 1.8 1.8 3.5-3.6"/></svg></span>
+            <span class="text"><span class="t-body" data-t="securityTitle">Security &amp; trusted devices</span></span>
+            <span id="pref-pins-val" class="value"></span>
+            <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+        </div>
+      </section>
+
+      <section class="pgroup">
+        <h3 class="g-title" data-t="groupGeneral">General</h3>
+        <div class="card">
+          <button id="open-language" class="row" type="button">
+            <span class="tile"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a14 14 0 0 0 0 18 14 14 0 0 0 0-18M3 12h18"/></svg></span>
+            <span class="text"><span class="t-body" data-t="language">Language</span></span>
+            <span id="pref-language-val" class="value"></span>
+            <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+          <button id="open-about" class="row" type="button">
+            <span class="tile"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10.5v6M12 7.5h.01"/></svg></span>
+            <span class="text"><span class="t-body" data-t="aboutTitle">About</span></span>
+            <span id="pref-update-dot" class="update-dot" aria-hidden="true" hidden></span>
+            <span id="pref-version-val" class="value"></span>
+            <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <div id="prefs-language" class="prefs-body" hidden>
+      <section class="pgroup">
+        <div id="pref-lang" class="card choices" role="radiogroup" aria-label="Language" data-t-aria="language">
+          <button type="button" class="row no-tile" data-v="" role="radio"><span class="text"><span class="t-body" data-t="auto">Follow system</span></span><span class="check" aria-hidden="true"></span></button>
+          <button type="button" class="row no-tile" data-v="zh-CN" role="radio"><span class="text"><span class="t-body">简体中文</span></span><span class="check" aria-hidden="true"></span></button>
+          <button type="button" class="row no-tile" data-v="en" role="radio"><span class="text"><span class="t-body">English</span></span><span class="check" aria-hidden="true"></span></button>
+        </div>
+        <p class="g-foot" data-t="langFoot">Syncs across the menu bar, device list, and remote screen controls.</p>
+      </section>
+    </div>
+
+    <div id="prefs-about" class="prefs-body" hidden>
+      <div class="about-hero">
+        <img class="about-logo" src="logo.svg" alt="">
+        <h3 class="t-page" data-t="app">DD-Remote</h3>
+        <p id="about-version" class="t-small"></p>
+        <p class="t-small muted" data-t="aboutTagline">Secure remote access to your Android device</p>
+      </div>
+
+      <section class="pgroup device-info">
+        <h3 class="g-title" data-t="aboutThisDevice">This controller</h3>
+        <div class="info-panel">
+          <div id="about-name-row" class="info-item" hidden>
+            <span class="info-label" data-t="aboutDeviceName">Name</span>
+            <span id="about-device-name" class="info-value">–</span>
+          </div>
+          <div id="about-model-row" class="info-item" hidden>
+            <span class="info-label" data-t="aboutDeviceModel">Model</span>
+            <span id="about-device-model" class="info-value">–</span>
+          </div>
+          <div id="about-os-row" class="info-item" hidden>
+            <span class="info-label" data-t="aboutDeviceOs">System</span>
+            <span id="about-device-os" class="info-value">–</span>
+          </div>
+          <div class="info-item">
+            <span class="info-label" data-t="secTransportLabel">Transport</span>
+            <span class="info-value" data-t="secTransportVal">Private Tailscale mesh · Zero public ports</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="pgroup">
+        <div class="card">
+          <button id="check-update" class="row" type="button">
+            <span class="tile"><svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M4.5 9A8 8 0 0 1 18 6l2 3M19.5 15A8 8 0 0 1 6 18l-2-3"/></svg></span>
+            <span class="text"><span class="t-body" data-t="updateCheck">Check for updates</span><span id="update-status" class="t-small" role="status"></span></span>
+            <span id="about-update-dot" class="update-dot" aria-hidden="true" hidden></span>
+            <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+          <button id="auto-update" class="row" role="switch" aria-checked="true" type="button">
+            <span class="tile"><svg viewBox="0 0 24 24"><path d="m13 2-8 12h6l-1 8 9-12h-6l1-8z"/></svg></span>
+            <span class="text"><span class="t-body" data-t="updateAuto">Automatically check</span></span>
+            <span class="switch" aria-hidden="true"></span>
+          </button>
+        </div>
+      </section>
+
+      <section class="pgroup">
+        <div class="card">
+          <button id="open-website" class="row" type="button">
+            <span class="tile"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a14 14 0 0 0 0 18 14 14 0 0 0 0-18M3 12h18"/></svg></span>
+            <span class="text"><span class="t-body" data-t="website">Website</span></span>
+            <span class="value website-address">dd-remote.ybblab.com</span>
+            <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+          <button id="open-shortcuts" class="row" type="button">
+            <span class="tile"><svg viewBox="0 0 24 24"><rect x="3.5" y="6.5" width="17" height="11" rx="2.2"/><path d="M7.5 10.5h.01M10.5 10.5h.01M13.5 10.5h.01M16.5 10.5h.01M8.5 14h7"/></svg></span>
+            <span class="text"><span class="t-body" data-t="shortcutsTitle">Controls &amp; shortcuts</span></span>
+            <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+          <button id="open-source" class="row" type="button">
+            <span class="tile"><svg viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg></span>
+            <span class="text"><span class="t-body" data-t="sourceCode">Source code</span></span>
+            <span class="value">GitHub</span>
+            <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+          <button id="open-privacy" class="row" type="button">
+            <span class="tile"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg></span>
+            <span class="text"><span class="t-body" data-t="privacyTitle">Privacy policy</span></span>
+            <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+          <button id="open-licenses" class="row" type="button">
+            <span class="tile"><svg viewBox="0 0 24 24"><path d="M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z"/><path d="M14 3.5V8h4M9.5 12.5h5M9.5 16h5"/></svg></span>
+            <span class="text"><span class="t-body" data-t="licensesTitle">Open-source licenses</span></span>
+            <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+          </button>
+        </div>
+      </section>
+    </div>
+
+    <div id="prefs-security" class="prefs-body" hidden>
+      <section class="pgroup">
+        <h3 class="g-title" data-t="secPostureTitle">Client security</h3>
+        <div class="info-panel">
+          <div class="info-item">
+            <span class="info-label" data-t="secTransportLabel">Transport</span>
+            <span class="info-value" data-t="secTransportVal">Private Tailscale mesh · Zero public ports</span>
+            <span class="info-hint" data-t="secTransportHint">All connections travel through your private Tailscale network and upgrade automatically to direct encrypted paths when possible.</span>
+          </div>
+          <div class="info-item">
+            <span class="info-label" data-t="secPinLabel">Identity pinning</span>
+            <span class="info-value" data-t="secPinVal">Per-device TLS public key binding</span>
+            <span class="info-hint" data-t="secPinHint">Each Android device's public key is pinned on first connection and bound into pairing. Unexpected key changes are blocked before sending data.</span>
+          </div>
+          <div class="info-item">
+            <span class="info-label" data-t="secStorageLabel">Local credentials</span>
+            <span class="info-value" data-t="secStorageVal">Owner-only local directory (0600)</span>
+            <span class="info-hint" data-t="secStorageHint">Pairing tokens and keys stay on this computer only and are wiped automatically when you sign out of Tailscale.</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="pgroup">
+        <h3 class="g-title"><span data-t="secPinsTitle">Trusted Android device keys</span><span id="pins-count" class="aside"></span></h3>
+        <div id="pins-list" class="card"></div>
+        <div id="pins-empty" class="card pad-steps" hidden>
+          <p class="t-small" data-t="secPinsEmpty">No Android device keys pinned yet. Keys are recorded automatically the first time you connect.</p>
+        </div>
+        <p class="g-foot" data-t="secPinsFoot">Removing trust clears both the pinned key and saved pairing token for that Android device.</p>
+      </section>
+    </div>
+
+    <div id="prefs-shortcuts" class="prefs-body" hidden>
+      <section class="pgroup">
+        <h3 class="g-title" data-t="scTouchTitle">Mouse &amp; trackpad</h3>
+        <div class="card">
+          <div class="row no-tile"><span class="text"><span class="t-body" data-t="scRightClick">Right-click / Back button</span></span><span class="value" data-t="scBack">Back</span></div>
+          <div class="row no-tile"><span class="text"><span class="t-body" data-t="scWheel">Scroll wheel / two-finger scroll</span></span><span class="value" data-t="scScroll">Scroll</span></div>
+          <div class="row no-tile"><span class="text"><span class="t-body" data-t="scPinch">Ctrl + scroll</span></span><span class="value" data-t="scZoom">Pinch zoom</span></div>
+        </div>
+      </section>
+      <section id="sc-keys" class="pgroup">
+        <h3 class="g-title" data-t="scKeysTitle">Keyboard shortcuts</h3>
+        <div class="card">
+          <div class="row no-tile"><span class="text"><span class="t-body" data-t="scPin">Keep window on top</span></span><span class="kbd">⇧⌘P</span></div>
+          <div class="row no-tile"><span class="text"><span class="t-body" data-t="scSwitch">Switch Android device</span></span><span class="kbd">⌘[</span></div>
+          <div class="row no-tile"><span class="text"><span class="t-body" data-t="scSettings">Settings</span></span><span class="kbd">⌘,</span></div>
+          <div class="row no-tile"><span class="text"><span class="t-body" data-t="scReload">Reload</span></span><span class="kbd">⌘R</span></div>
+          <div class="row no-tile"><span class="text"><span class="t-body" data-t="scClipboard">Copy / Paste / Select all</span></span><span class="kbd">⌘C · ⌘V · ⌘A</span></div>
+        </div>
+        <p class="g-foot" data-t="scFoot">Click the latency pill at the bottom-left while controlling an Android device to jump straight to connection diagnostics.</p>
+      </section>
+    </div>
+
+    <div id="prefs-privacy" class="prefs-body" hidden>
+      <section class="pgroup">
+        <p class="t-small privacy-intro" data-t="privIntro">DD-Remote lets your devices control your own Android device. Here is what stays local, where traffic goes, and who can see it.</p>
+        <div class="info-panel privacy-list">
+          <div class="info-item"><span class="info-value" data-t="priv1Title">Account and data collection</span><span class="info-hint" data-t="priv1Body">DD-Remote uses your Tailscale account to connect your devices. DD-Remote does not collect your screen, input or personal data.</span></div>
+          <div class="info-item"><span class="info-value" data-t="priv2Title">End-to-end encrypted between your devices</span><span class="info-hint" data-t="priv2Body">Screen video and input are end-to-end encrypted between the Android device and the paired controller.</span></div>
+          <div class="info-item"><span class="info-value" data-t="priv3Title">External network services used</span><span class="info-hint" data-t="priv3Body">Tailscale connects your devices and processes their network addresses. Public STUN servers may be used to establish an encrypted direct connection.</span></div>
+          <div class="info-item"><span class="info-value" data-t="priv4Title">Stored on this computer</span><span class="info-hint" data-t="priv4Body">Tailscale state, per-device TLS key pins, and pairing tokens stay in your user Application Support folder (0700/0600). Signing out deletes them immediately.</span></div>
+        </div>
+      </section>
+    </div>
+
+    <div id="prefs-licenses" class="prefs-body" hidden>
+      <section class="pgroup">
+        <div id="licenses-list" class="card"></div>
+        <p id="licenses-empty" class="g-foot" hidden data-t="licensesEmpty">Open-source license files are included in the app bundle under Contents/Resources/licenses.</p>
+        <p class="g-foot" data-t="licensesFoot">DD-Remote is released under the Apache-2.0 license.</p>
+      </section>
+    </div>
+
+    <div id="prefs-license-detail" class="prefs-body" hidden>
+      <pre id="license-text" class="license-pre"></pre>
+    </div>
+  </aside>
+
+  <section id="remote" class="remote" hidden>
+    <iframe id="phone-frame" title="Android device screen" data-t-title="phoneFrameTitle" sandbox="allow-scripts allow-same-origin" allow="fullscreen; autoplay; camera 'none'; microphone 'none'"></iframe>
+    <div id="dial" class="dial" role="status" aria-live="polite">
+      <div class="dial-box">
+        <span id="dial-spin" class="spinner" aria-hidden="true"></span>
+        <span id="dial-icon" class="tile warn lg" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5h.01"/></svg></span>
+        <p id="dial-title" class="t-title"></p>
+        <p id="dial-detail" class="t-small"></p>
+        <div id="dial-why" class="card why" hidden>
+          <div id="dial-why-remote" class="row no-tile"><span class="text"><span class="t-body" data-t="why1">Is Remote turned on in the Android device's Home screen?</span></span></div>
+          <div class="row no-tile"><span class="text"><span class="t-body" data-t="why2">Is the Android device online?</span></span></div>
+          <div id="dial-why-tail" class="row no-tile"><span class="text"><span class="t-body" data-t="why3">Is it signed in to the same Tailscale account?</span></span></div>
+          <div id="dial-why-lan" class="row no-tile" hidden><span class="text"><span class="t-body" data-t="whyLan">Are both devices on the same Wi-Fi, with Local network enabled on the Android device?</span></span></div>
+        </div>
+        <div id="dial-actions" class="actions" hidden>
+          <button id="dial-retry" class="btn primary" type="button" data-t="retry">Try again</button>
+          <button id="dial-back" class="btn secondary" type="button" data-t="backToList">Back to device list</button>
+        </div>
+      </div>
+      <button id="dial-cancel" class="btn-text dial-cancel" type="button" data-t="cancel">Cancel</button>
+    </div>
+  </section>
+</body>
+</html>

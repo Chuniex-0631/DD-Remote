@@ -1,0 +1,9 @@
+<Project>
+  <!-- SPDX-FileCopyrightText: 2026 ybblab -->
+  <!-- SPDX-License-Identifier: Apache-2.0 -->
+  <!-- Build output goes under the repository's build/, which Git ignores. -->
+  <PropertyGroup>
+    <BaseOutputPath>$(MSBuildThisFileDirectory)../../build/windows/bin/</BaseOutputPath>
+    <BaseIntermediateOutputPath>$(MSBuildThisFileDirectory)../../build/windows/obj/</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>

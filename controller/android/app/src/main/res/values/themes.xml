@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-FileCopyrightText: 2026 ybblab -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<resources>
+    <!-- design/ui.css canvas; DD-Remote has one light appearance. -->
+    <color name="canvas">#F5F6F8</color>
+    <style name="Theme.Controller" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowBackground">@color/canvas</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+</resources>

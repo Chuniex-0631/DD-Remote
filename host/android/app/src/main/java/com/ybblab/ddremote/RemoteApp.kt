@@ -1,0 +1,152 @@
+// SPDX-FileCopyrightText: 2026 ybblab
+// SPDX-License-Identifier: Apache-2.0
+
+package com.ybblab.ddremote
+
+import android.app.Application
+import com.ybblab.ddremote.adb.AdbPairingHost
+import com.ybblab.ddremote.adb.AirModeNotificationController
+import com.ybblab.ddremote.adb.AirModePairingManager
+import com.ybblab.ddremote.adb.NetworkAdb
+import com.ybblab.ddremote.adb.PairingLog
+import com.ybblab.ddremote.access.Access
+import com.ybblab.ddremote.rtc.RtcTransport
+import com.ybblab.ddremote.tailnet.TailnetManager
+import com.ybblab.ddremote.vault.KeystoreVault
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+import java.io.File
+import java.security.SecureRandom
+
+class RemoteApp : Application(), AdbPairingHost {
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /** Per-process 256-bit secret shared over pipe with tsnet-helper to block other local apps on loopback. */
+    val bridgeSecret: ByteArray = ByteArray(32).also { SecureRandom().nextBytes(it) }
+    lateinit var bridge: EngineBridge
+        private set
+    lateinit var connectionLog: ConnectionLog
+        private set
+    lateinit var trust: TrustStore
+        private set
+    lateinit var lock: AccessLock
+        private set
+    lateinit var appPolicy: AppPolicyStore
+        private set
+    lateinit var sensitiveUse: SensitiveUseMonitor
+        private set
+    lateinit var access: Access
+        private set
+    internal val lan by lazy { LanAccess(this) }
+    lateinit var rtc: RtcTransport
+        private set
+    lateinit var tailnet: TailnetManager
+        private set
+    lateinit var networkAdb: NetworkAdb
+        private set
+    override lateinit var pairingManager: AirModePairingManager
+        private set
+    lateinit var accessController: com.ybblab.ddremote.access.AccessController
+        private set
+    lateinit var sessions: Sessions
+        private set
+    private val uiPrefs by lazy { getSharedPreferences("ui", MODE_PRIVATE) }
+
+    /** The guided setup was finished once; later the app opens on its home page. */
+    var setupDone: Boolean
+        get() = uiPrefs.getBoolean("setup_done", false)
+        set(value) = uiPrefs.edit().putBoolean("setup_done", value).apply()
+
+    /** Pictures a controller sent for the virtual home screen. */
+    val customWallpapers by lazy { CustomWallpapers(this) }
+
+    /**
+     * The wallpaper of the isolated virtual home screen, chosen from the controller: one of the atmospheric presets,
+     * or a saved picture (falling back to the default preset when that picture was deleted).
+     */
+    fun virtualWallpaperDrawable(): android.graphics.drawable.Drawable {
+        val id = uiPrefs.getString("virtual_wallpaper", null)
+        if (CustomWallpapers.isId(id)) customWallpapers.drawable(id!!)?.let { return it }
+        return VirtualWallpaper.fromId(id).drawable()
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        access = Access(this)
+        rtc = RtcTransport(this)
+        tailnet = TailnetManager(this, bridgeSecret)
+        val vaultDir = File(noBackupFilesDir, "vault")
+        connectionLog = ConnectionLog(
+            File(filesDir, "connection-log.sealed"),
+            HardwareSeal("dd-remote-connection-log"),
+            KeystoreVault(vaultDir, "connection-log"),
+        )
+        scope.launch(Dispatchers.IO) {
+            runCatching { connectionLog.warmUp() }.onFailure {
+                android.util.Log.w("DDRemote", "Could not index connection records", it)
+            }
+        }
+        trust = TrustStore(this, connectionLog, KeystoreVault(vaultDir, "trusted-controllers"))
+        // The application context uses Android's default credential-encrypted storage.
+        val lockPrefs = getSharedPreferences("access_lock", MODE_PRIVATE)
+        lock = AccessLock(
+            read = { lockPrefs.getString("state", "") ?: "" },
+            write = { check(lockPrefs.edit().putString("state", it).commit()) },
+            seal = HardwareSeal("dd-remote-access-password"),
+            elapsed = android.os.SystemClock::elapsedRealtime,
+        )
+        trust.addRevocationListener { lock.forget(it) }
+        appPolicy = AppPolicyStore(this)
+        bridge = EngineBridge(this).apply { register() }
+        sensitiveUse = SensitiveUseMonitor(this, connectionLog)
+        bridge.addStateListener(sensitiveUse)
+        val log = PairingLog(File(filesDir, "wireless-debugging.log"))
+        pairingManager = AirModePairingManager(this, scope, AirModeNotificationController(this, log, R.drawable.ic_mark), log)
+        networkAdb = NetworkAdb(this, scope, log)
+        if (pairingManager.isPreviouslyPaired) pairingManager.reconnect(false)
+        accessController = com.ybblab.ddremote.access.AccessController(access, pairingManager, networkAdb, scope)
+        sessions = Sessions(this)
+        tailnet.onPeerRejected = ::recordRejectedPeer
+        if (lock.isSet.value && sessions.enabled.value && tailnet.enabled) tailnet.start()
+        keepRemoteOn()
+    }
+
+    @Volatile private var lastRejectedPeerAt = 0L
+
+    /** Another person's device in the tailnet tried the port; it is logged and shown like any refused connection. */
+    private fun recordRejectedPeer() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (lastRejectedPeerAt != 0L && now - lastRejectedPeerAt < REJECTED_PEER_LOG_INTERVAL_MS) return
+        lastRejectedPeerAt = now
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                connectionLog.append(ConnectionLog.Type.AUTH_FAILED, org.json.JSONObject().put("transport", "tailnet_peer"))
+            }
+            SecurityAlerts.authFailed(this@RemoteApp)
+        }
+    }
+
+    /** Keeps the session recovering automatically while the owner's Home switch is turned on. */
+    private fun keepRemoteOn() {
+        scope.launch {
+            accessController.state.map { it.ready }.distinctUntilChanged().collect {
+                if (it && sessions.enabled.value) sessions.retry()
+            }
+        }
+        scope.launch {
+            while (true) {
+                if (sessions.enabled.value) sessions.keepOn()
+                delay(KEEP_ON_MS)
+            }
+        }
+    }
+
+    private companion object {
+        const val KEEP_ON_MS = 5_000L
+        const val REJECTED_PEER_LOG_INTERVAL_MS = 10_000L
+    }
+}

@@ -1,0 +1,1654 @@
+// SPDX-FileCopyrightText: 2026 ybblab
+// SPDX-License-Identifier: Apache-2.0
+
+// The shared controller home, device trust checks, and settings.
+// Served by the shared core so every desktop platform shares one interface.
+'use strict';
+(() => {
+  const LANG_LABELS = { 'zh-CN': '简体中文', en: 'English' };
+  const ALLOWED_FRAME_URLS = new Set(['https://dd-remote.ybblab.com', 'https://github.com/ybblab/DD-Remote']);
+
+  const DICTS = {
+    'zh-CN': {
+      app: 'DD远程', phoneFrameTitle: 'Android 设备画面',
+      addDevice: '添加设备',
+      emptyTitle: '还没有设备', emptyBody: '在 Android 设备上安装 DD远程 并开启远程控制，然后在这里添加。',
+      devicesSummary: (online, total) => online === total ? `${total} 台设备在线` : `${online} 台在线，共 ${total} 台`,
+      addLeadTitle: '选择连接方式', addLeadBody: '任选一种，添加后会出现在「我的设备」中。',
+      lanTitle: '局域网连接', lanSummary: '两台设备连同一个 Wi‑Fi。在 Android 设备上开启「局域网连接」并打开「添加设备」，扫描显示的二维码。', lanNoLogin: '免登录',
+      lanNote: '只在同一 Wi‑Fi 下可用。任意一台设备离开这个网络、网络环境变化后，就无法连接。',
+      lanScan: '扫描二维码', lanImage: '从图片识别',
+      lanScanning: '请将 Android 设备上的配对二维码对准摄像头。',
+      lanCameraOff: '无法使用摄像头。可以选择二维码图片。',
+      lanQrInvalid: '图片里没有可读取的配对二维码。',
+      lanPairing: '正在核验 Android 设备并配对…',
+      lanPairFailed: '配对失败。请确认两端在同一 Wi‑Fi，并扫描 Android 设备上最新的配对二维码。',
+      tailStarting: '正在连接', tailStartingDetail: '正在连接 Tailscale…',
+      tailStartingHint: seconds => `已等待 ${seconds} 秒。请确认这台设备可以访问互联网。`,
+      settings: '设置', back: '返回', close: '关闭', done: '完成', copy: '复制', copied: '已复制', copyFailed: '复制失败',
+      auto: '跟随系统',
+      language: '语言', langFoot: '同步应用到菜单栏、设备列表与远程控制画面。',
+      securityTitle: '安全与已信任设备', shortcutsTitle: '操作与快捷键',
+      groupAccount: '账号与安全', groupGeneral: '通用',
+      updateCheck: '检查更新', updateAuto: '自动检查更新', updateLater: '稍后', updateClose: '关闭',
+      updateAvailable: v => `发现新版本 ${v}`, updateTitle: v => `DD远程 ${v} 可更新`,
+      updateChecking: '正在检查…', updateCurrent: '已是最新版本', updateNoRelease: '暂未发布正式版',
+      updateNoAsset: '新版暂无适用于此设备的安装包', updateUnsupported: '此构建无法检查更新',
+      updateNetwork: '无法连接 GitHub，点击重试', updateInvalid: '发行信息无效，点击重试',
+      updateDownload: '下载更新', updateRetry: '重试下载', updateCancel: '取消下载',
+      updateDownloading: (p, attempt) => `正在下载 ${p}%${attempt > 1 ? ` · 第 ${attempt} 次尝试` : ''}`,
+      updateDownloadFailed: '下载失败，请检查网络和剩余空间后重试。',
+      updateIntegrity: '安装包校验失败，请重新下载。',
+      updateInvalidApk: '安装包与当前应用的包名、签名或版本不匹配，或与系统不兼容。',
+      updateInvalidPublisher: '安装包的签名与当前应用的发布者不匹配。',
+      updatePermission: '允许此应用安装未知应用，返回后再点「安装更新」。',
+      updateOpenFailed: '无法打开安装文件。若文件已被清除，请重新下载。', updateReady: '下载及校验已完成。', updateVerifying: '正在校验安装包…',
+      updateInstall: '安装更新', updateOpen: '打开磁盘映像', updateFolder: '显示下载文件', updateShare: '分享安装包',
+      updateMac: '打开磁盘映像后，退出 DD远程，再将新版拖到「应用程序」并替换。',
+      updateWindows: '点击「安装更新」后，控制端会退出，再按安装向导完成更新。',
+      updateLinux: '解压下载的文件，然后运行其中的 install.sh。',
+      updateIOS: '将 IPA 保存到「文件」，再使用 SideStore 或 AltStore 为新版签名并安装。',
+      aboutTitle: '关于', aboutTagline: '安全远程访问你的 Android 设备',
+      aboutVersion: v => v ? `版本 ${v}` : '',
+      aboutThisDevice: '当前控制端', aboutDeviceName: '名称', aboutDeviceModel: '型号', aboutDeviceOs: '系统',
+      website: '官方网站', sourceCode: '开源代码', privacyTitle: '隐私政策', licensesTitle: '开源许可',
+      tailTitle: '跨网络连接', tailSummary: '两台设备不在同一网络时也能连接。', tailNote: '两台设备保持登录同一个 Tailscale 账号，就能随时随地远程操作。',
+      tailSignedOut: '未登录', tailWaiting: '等待授权', tailFailed: '连接失败',
+      tailApproval: '等待设备审批',
+      tailApprovalDetail: '请让 Tailscale 网络管理员审批这台控制端。审批通过后，设备列表会自动更新。',
+      tailSetup: '在 Android 设备上登录同一个 Tailscale 账号并开启远程控制。设备上线后会显示在「我的设备」中。',
+      signinOpen: '登录 Tailscale', signinCopy: '复制登录链接',
+      signinWait: '正在等待浏览器完成授权。完成后回到 DD远程。',
+      connect: '连接',
+      phonesTitle: '我的设备', discoveredTitle: '新发现的 Android 设备',
+      newlyFound: '新发现', lastOnline: '上次在线', lastSignedIn: '上次已登录',
+      refreshDevices: '刷新设备', pullToRefresh: '松手刷新', refreshingDevices: '正在刷新…',
+      refreshedDevices: '已更新', refreshDevicesFailed: '暂无法刷新', refreshSyncTimeout: '同步超时，请重试',
+      addGetAndroid: '下载 Android 端', addCopySite: '复制下载链接',
+      online: '在线', routes: { lan: '同一 Wi‑Fi', direct: '经 Tailscale · 直连', derp: '经 Tailscale · 中转', peerRelay: '经 Tailscale · 中转' },
+      offline: '离线', offlineHint: '未开启远程控制或已离线', last: '上次使用',
+      errorTitle: 'Tailscale 无法启动', signOut: '退出登录',
+      signOutAsk: '退出 Tailscale 登录？这台设备会清除本地身份、已信任的安全校验码和配对令牌，之后可换账号重新登录。',
+      signedIn: n => n ? `已登录 · ${n}` : '已登录',
+      dialing: n => `正在连接 ${n}`, dialFailed: n => `暂时连不上 ${n}`,
+      attempt: n => n > 1 ? `第 ${n} 次尝试` : '',
+      autoRetry: '正在自动重试',
+      why1: 'Android 设备首页的远程控制打开了吗？', why2: 'Android 设备联网了吗？', why3: '登录的是同一个 Tailscale 账号吗？',
+      whyLan: '两端连接的是同一 Wi‑Fi，且 Android 设备已开启局域网连接吗？',
+      retry: '重试', backToList: '返回设备列表', cancel: '取消',
+      pinAlertBar: '安全校验提示',
+      pinAlertTitle: n => `${n} 的安全校验码已变化`,
+      pinAlertDesc: '为保护你的隐私，DD远程 已阻止连接且未发送任何数据。这通常发生在 Android 设备重装应用后，但也可能是另一台设备在冒充此地址。',
+      pinCompareTitle: '安全校验码对比', pinOldLabel: '此前信任的校验码', pinNewLabel: '当前收到的校验码',
+      pinCheckHint: '请打开 Android 设备上的 DD远程 › 设置 › 关于 › 高级信息，确认“安全校验码”与上方新校验码完全一致。',
+      pinKeepBlocked: '保持拦截并返回', pinTrustNew: '已核对一致，更新信任并重连',
+      pinTrustConfirm: code => `确认 Android 设备上显示的安全校验码确实是 ${code}？更新信任后需要用新的配对码重新配对。`,
+      pinFirstTitle: n => `核对 ${n} 的安全校验码`,
+      pinFirstDesc: '首次连接这台 Android 设备。为防止中间人劫持，DD远程 尚未加载对方页面或发送任何数据，请先核对校验码。',
+      pinFirstHint: '请打开 Android 设备上的 DD远程 › 添加设备（或设置 › 关于 › 高级信息），确认“安全校验码”与上方完全一致。',
+      pinFirstCancel: '取消并返回', pinFirstTrust: '已核对一致，信任并连接',
+      secPostureTitle: '客户端安全保护',
+      secTransportLabel: '传输通道', secTransportVal: '局域网和 Tailscale 加密连接',
+      secTransportHint: '局域网连接由 Android 设备的机主打开。不在同一网络时，经 Tailscale 找到对方，并优先尝试加密直连。',
+      secPinLabel: '身份校验', secPinVal: '每台 Android 设备单独核对安全校验码',
+      secPinHint: '第一次连接前要核对安全校验码，配对时与它绑定；之后如果它意外变化，DD远程 会立即拦截并提醒你重新核对。',
+      secStorageLabel: '本地凭据', secStorageVal: '加密保存在这台设备上',
+      secStorageHint: '配对令牌和信任记录只保存在这台设备上，移除信任或退出 Tailscale 登录时彻底清除。',
+      secPinsTitle: '已信任的 Android 设备', secPinsCount: n => `${n} 台`, secPinsNone: '无',
+      secPinsEmpty: '还没有已信任的 Android 设备。第一次核对安全校验码并信任后，会记录在这里。',
+      secPinsFoot: '移除信任会同时清除这台 Android 设备的安全校验码记录和配对令牌，下次连接要重新核对并配对。',
+      removeTrust: '移除信任', removeTrustAsk: n => `移除对“${n}”的信任？下次连接要重新核对安全校验码并重新配对。`,
+      scTouchTitle: '鼠标与触控板', scRightClick: '右键 / 鼠标侧键返回', scBack: '返回上一页',
+      scWheel: '滚轮 / 双指滑动', scScroll: '上下左右滚动', scPinch: 'Ctrl + 滚轮', scZoom: '双指缩放',
+      scKeysTitle: '快捷键', scPin: '窗口置顶 / 取消置顶', scSwitch: '切换 Android 设备', scSettings: '打开设置',
+      scReload: '刷新页面', scClipboard: '复制 / 粘贴 / 全选（映射到 Android 设备）',
+      scFoot: '控制 Android 设备时，点击左下角的延迟胶囊可直接打开连接状态与线路详情。',
+      privIntro: 'DD远程 让你用自己的设备控制自己的 Android 设备。以下是本地保存的内容与数据流向说明。',
+      priv1Title: '账号与数据收集', priv1Body: '不在同一网络时，DD远程 通过你的 Tailscale 账号让设备互相找到；同一 Wi‑Fi 下可以不登录。DD远程 不收集你的画面、操作或个人信息。',
+      priv2Title: '设备间端到端加密传输', priv2Body: '画面和操作在 Android 设备与已配对的控制端之间端到端加密传输。',
+      priv3Title: '用到的外部网络服务', priv3Body: 'Tailscale 用于让设备互相找到，会处理设备的网络地址。建立直连时，会向公共 STUN 服务器（哔哩哔哩、Cloudflare、Google）查询公网地址，它们看不到画面和操作。应用会从 GitHub 读取发行信息和下载更新包。你可以在「关于」关闭自动检查。',
+      priv4Title: '保存在这台设备上的内容', priv4Body: 'Tailscale 登录状态、已信任的安全校验码和配对令牌加密保存在这台设备上；移除信任或退出 Tailscale 登录后立即删除。',
+      licensesEmpty: '开源许可证文件随应用一起附带。',
+      licensesFoot: 'DD远程 以 Apache-2.0 许可证开源发布。',
+      pinChanged: '这台 Android 设备的安全校验码已变化，已阻止连接且未发送任何数据。'
+    },
+    en: {
+      app: 'DD-Remote', phoneFrameTitle: 'Android device screen',
+      addDevice: 'Add device',
+      emptyTitle: 'No devices yet', emptyBody: 'Install DD-Remote on your Android device and turn on Remote, then add it here.',
+      devicesSummary: (online, total) => online === total ? `${total} ${total === 1 ? 'device' : 'devices'} online` : `${online} of ${total} online`,
+      addLeadTitle: 'Choose how to connect', addLeadBody: 'Either way works. Once added, the device shows up in My devices.',
+      lanTitle: 'Local network', lanSummary: 'Both devices on the same Wi-Fi. On the Android device, turn on Local network and open Add device, then scan the QR code it shows.', lanNoLogin: 'No sign-in',
+      lanNote: 'Works only on the same Wi-Fi. Once either device leaves that network, it can no longer connect.',
+      lanScan: 'Scan QR code', lanImage: 'From image',
+      lanScanning: 'Point the camera at the pairing QR code on your Android device.',
+      lanCameraOff: 'Camera unavailable. You can choose a QR image.',
+      lanQrInvalid: 'No readable pairing QR code was found in the image.',
+      lanPairing: 'Verifying the Android device and pairing…',
+      lanPairFailed: 'Pairing failed. Check that both devices are on the same Wi-Fi and scan the latest code on the Android device.',
+      tailStarting: 'Connecting', tailStartingDetail: 'Connecting to Tailscale…',
+      tailStartingHint: seconds => `Waiting for ${seconds}s. Check this device’s internet connection.`,
+      settings: 'Settings', back: 'Back', close: 'Close', done: 'Done', copy: 'Copy', copied: 'Copied', copyFailed: 'Copy failed',
+      auto: 'Follow system',
+      language: 'Language', langFoot: 'Syncs across the menu bar, device list, and remote screen controls.',
+      securityTitle: 'Security & trusted devices', shortcutsTitle: 'Controls & shortcuts',
+      groupAccount: 'Account & security', groupGeneral: 'General',
+      updateCheck: 'Check for updates', updateAuto: 'Automatically check for updates', updateLater: 'Later', updateClose: 'Close',
+      updateAvailable: v => `Version ${v} available`, updateTitle: v => `DD-Remote ${v} is available`,
+      updateChecking: 'Checking…', updateCurrent: 'You’re up to date', updateNoRelease: 'No stable release yet',
+      updateNoAsset: 'The new release has no package for this device', updateUnsupported: 'Updates are unavailable in this build',
+      updateNetwork: 'Could not reach GitHub. Tap to retry.', updateInvalid: 'Invalid release information. Tap to retry.',
+      updateDownload: 'Download update', updateRetry: 'Retry download', updateCancel: 'Cancel download',
+      updateDownloading: (p, attempt) => `Downloading ${p}%${attempt > 1 ? ` · Attempt ${attempt}` : ''}`,
+      updateDownloadFailed: 'Download failed. Check your connection and available space, then try again.',
+      updateIntegrity: 'Could not verify the package. Download it again.',
+      updateInvalidApk: 'The APK does not match the installed app’s package, signing key or version, or is incompatible with this device.',
+      updateInvalidPublisher: 'The package signature does not match the installed app’s publisher.',
+      updatePermission: 'Allow this app to install unknown apps, then return and choose Install update.',
+      updateOpenFailed: 'Could not open the package. If the file was removed, download it again.', updateReady: 'Downloaded and verified.', updateVerifying: 'Verifying package…',
+      updateInstall: 'Install update', updateOpen: 'Open disk image', updateFolder: 'Show download', updateShare: 'Share package',
+      updateMac: 'Open the disk image, quit DD-Remote, then drag the new app to Applications and replace the existing copy.',
+      updateWindows: 'Choose Install update to close DD-Remote and continue in the installer.',
+      updateLinux: 'Extract the downloaded archive and run the install.sh script inside.',
+      updateIOS: 'Save the IPA to Files, then use SideStore or AltStore to sign and install the update.',
+      aboutTitle: 'About', aboutTagline: "Secure remote access to your Android device",
+      aboutVersion: v => v ? `Version ${v}` : '',
+      aboutThisDevice: 'This controller', aboutDeviceName: 'Name', aboutDeviceModel: 'Model', aboutDeviceOs: 'System',
+      website: 'Website', sourceCode: 'Source code', privacyTitle: 'Privacy policy', licensesTitle: 'Open-source licenses',
+      tailTitle: 'Across networks', tailSummary: 'Connects even when the two devices are on different networks.', tailNote: 'Keep both devices signed in to the same Tailscale account to use it remotely from anywhere.',
+      tailSignedOut: 'Not signed in', tailWaiting: 'Waiting for authorization', tailFailed: 'Connection failed',
+      tailApproval: 'Device approval pending',
+      tailApprovalDetail: 'Ask your Tailscale network administrator to approve this controller. The device list updates automatically after approval.',
+      tailSetup: 'On your Android device, sign in with the same Tailscale account and turn on remote control. Once online, it appears in My devices.',
+      signinOpen: 'Sign in to Tailscale', signinCopy: 'Copy sign-in link',
+      signinWait: 'Waiting for authorization in your browser. Return to DD-Remote when it finishes.',
+      connect: 'Connect',
+      phonesTitle: 'My devices', discoveredTitle: 'Discovered Android devices',
+      newlyFound: 'Newly found', lastOnline: 'Previously online', lastSignedIn: 'Previously signed in',
+      refreshDevices: 'Refresh devices', pullToRefresh: 'Release to refresh', refreshingDevices: 'Refreshing…',
+      refreshedDevices: 'Updated', refreshDevicesFailed: 'Could not refresh', refreshSyncTimeout: 'Sync timed out. Try again.',
+      addGetAndroid: 'Download Android app', addCopySite: 'Copy download link',
+      online: 'Online', routes: { lan: 'Same Wi‑Fi', direct: 'Via Tailscale · direct', derp: 'Via Tailscale · relay', peerRelay: 'Via Tailscale · relay' },
+      offline: 'Offline', offlineHint: 'Remote is off or device is offline', last: 'Last used',
+      errorTitle: 'Tailscale could not start', signOut: 'Sign out',
+      signOutAsk: 'Sign out of Tailscale? This device clears its local identity, trusted verification codes and pairing tokens so you can sign in with another account.',
+      signedIn: n => n ? `Signed in · ${n}` : 'Signed in',
+      dialing: n => `Connecting to ${n}`, dialFailed: n => `Can't reach ${n} yet`,
+      attempt: n => n > 1 ? `Attempt ${n}` : '',
+      autoRetry: 'Retrying automatically',
+      why1: "Is Remote turned on in the Android device's Home screen?", why2: 'Is the Android device online?', why3: 'Is it signed in to the same Tailscale account?',
+      whyLan: 'Are both devices on the same Wi-Fi, with Local network enabled on the Android device?',
+      retry: 'Try again', backToList: 'Back to device list', cancel: 'Cancel',
+      pinAlertBar: 'Security check',
+      pinAlertTitle: n => `${n}'s verification code changed`,
+      pinAlertDesc: 'DD-Remote blocked this connection and sent no data. This happens after reinstalling the app on the Android device, or if another device answered at this address.',
+      pinCompareTitle: 'Verification codes', pinOldLabel: 'Previously trusted', pinNewLabel: 'Received just now',
+      pinCheckHint: 'On your Android device, open DD-Remote › Settings › About › Advanced and confirm that the verification code matches the new code above.',
+      pinKeepBlocked: 'Keep blocked and go back', pinTrustNew: 'I verified it — trust the new code and connect',
+      pinTrustConfirm: code => `Confirm that your Android device shows verification code ${code}? Updating trust requires pairing again with a new code.`,
+      pinFirstTitle: n => `Verify ${n}'s verification code`,
+      pinFirstDesc: 'This is your first connection to this Android device. To prevent hijacking, DD-Remote has not loaded its page or sent any data yet.',
+      pinFirstHint: 'On your Android device, open DD-Remote › Add a device (or Settings › About › Advanced) and confirm that the verification code matches.',
+      pinFirstCancel: 'Cancel and go back', pinFirstTrust: 'I verified it — trust and connect',
+      secPostureTitle: 'Client security',
+      secTransportLabel: 'Transport', secTransportVal: 'Encrypted local and Tailscale connections',
+      secTransportHint: 'Local network is turned on by the Android device owner. On different networks, DD-Remote finds the device through Tailscale and tries an encrypted direct connection first.',
+      secPinLabel: 'Identity check', secPinVal: 'A verification code for each Android device',
+      secPinHint: 'You check the verification code before the first connection, and pairing is bound to it. If it changes unexpectedly, DD-Remote blocks the connection before sending any data and asks you to check again.',
+      secStorageLabel: 'Local credentials', secStorageVal: 'Encrypted on this device',
+      secStorageHint: 'Pairing tokens and trust records stay only on this device and are wiped when you remove trust or sign out of Tailscale.',
+      secPinsTitle: 'Trusted Android devices', secPinsCount: n => `${n}`, secPinsNone: 'None',
+      secPinsEmpty: 'No trusted Android devices yet. A device is listed here after you check its verification code and trust it.',
+      secPinsFoot: 'Removing trust clears the saved verification code and pairing token for that Android device.',
+      removeTrust: 'Remove trust', removeTrustAsk: n => `Remove trust for "${n}"? Next time you'll check its verification code again and pair again.`,
+      scTouchTitle: 'Mouse & trackpad', scRightClick: 'Right-click / mouse Back button', scBack: 'Back',
+      scWheel: 'Scroll wheel / two-finger scroll', scScroll: 'Scroll', scPinch: 'Ctrl + scroll', scZoom: 'Pinch zoom',
+      scKeysTitle: 'Keyboard shortcuts', scPin: 'Keep window on top', scSwitch: 'Switch Android device', scSettings: 'Settings',
+      scReload: 'Reload', scClipboard: 'Copy / Paste / Select all (on Android device)',
+      scFoot: 'While controlling an Android device, click the latency pill at the bottom-left to jump straight to connection diagnostics.',
+      privIntro: 'DD-Remote lets your own devices control your Android device. Here is what stays local, where traffic goes, and who can see it.',
+      priv1Title: 'Account and data collection', priv1Body: 'On different networks, DD-Remote uses your Tailscale account so your devices can find each other; on the same Wi‑Fi no sign-in is needed. DD-Remote does not collect your screen, input or personal data.',
+      priv2Title: 'End-to-end encrypted between your devices', priv2Body: 'Screen video and input are end-to-end encrypted between the Android device and the paired controller.',
+      priv3Title: 'External network services used', priv3Body: 'Tailscale helps your devices find each other and processes their network addresses. To set up a direct connection, public STUN servers (Bilibili, Cloudflare and Google) are asked for public addresses; they never see the screen or input. GitHub serves release information and update packages. You can turn off automatic checks in About.',
+      priv4Title: 'Stored on this device', priv4Body: 'Tailscale sign-in state, trusted verification codes and pairing tokens are encrypted on this device and deleted as soon as you remove trust or sign out of Tailscale.',
+      licensesEmpty: 'Open-source license notices are bundled with the app.',
+      licensesFoot: 'DD-Remote is open source under the Apache-2.0 license.',
+      pinChanged: "This Android device's verification code changed; connection blocked and nothing was sent."
+    }
+  };
+
+  function resolveLang(pref) {
+    const raw = (pref || navigator.language || 'en').toLowerCase();
+    if (raw.startsWith('zh')) return 'zh-CN';
+    return 'en';
+  }
+
+  const $ = id => document.getElementById(id);
+  const iosHome = document.documentElement.hasAttribute('data-ddremote-ios');
+  const remember = (k, v) => { try { localStorage.setItem(k, v); } catch (_) {} };
+  const recall = k => { try { return localStorage.getItem(k); } catch (_) { return null; } };
+  const forget = k => { try { localStorage.removeItem(k); } catch (_) {} };
+  const originOf = u => { const m = /^https?:\/\/[^/]+/i.exec(String(u || '')); return m ? m[0] : ''; };
+  const formatPin = hex => {
+    const clean = String(hex || '').replace(/[^0-9a-f]/gi, '').toUpperCase();
+    return clean.length >= 12 ? clean.slice(0, 12).replace(/(.{4})(?=.)/g, '$1-') : '–';
+  };
+
+  const key = new URLSearchParams(location.hash.slice(1)).get('k') || sessionStorage.getItem('k') || '';
+  if (key) sessionStorage.setItem('k', key);
+  try {
+    if (location.hash || location.search) history.replaceState(null, '', location.pathname || '/');
+  } catch (_) {}
+
+  // The window around the pages (controller/README.md): WebKit (macOS, iOS, Linux) takes objects; WebView2
+  // (Windows) and Android's WebView take JSON text.
+  const objectHost = window.webkit?.messageHandlers?.ddremote || null;
+  const textHost = objectHost ? null : (window.chrome?.webview || window.ddremote || null);
+  const linuxHost = document.documentElement?.hasAttribute?.('data-ddremote-linux') === true;
+  const inApp = !!(objectHost || textHost || linuxHost);
+  const tellHost = m => {
+    try {
+      if (objectHost) objectHost.postMessage(m);
+      else if (textHost) textHost.postMessage(JSON.stringify(m));
+      else if (linuxHost) document.dispatchEvent(new CustomEvent('ddremote-shell', { detail: JSON.stringify(m) }));
+      else return false;
+      return true;
+    } catch (_) {}
+    return false;
+  };
+
+  let langPref = recall('dd-remote-lang') || '';
+  let T = DICTS[resolveLang(langPref)];
+  let appVersion = '';
+  let localComputer = null;
+  let knownPins = new Map(); // ip -> hex
+  let pendingMismatch = null;
+  let prefsPage = 'root';
+  let licenseTitle = '';
+
+  function seg(el, value) {
+    el?.querySelectorAll('button').forEach(b => b.setAttribute('aria-checked', String(b.dataset.v === value)));
+  }
+
+  function languageSummary() {
+    return langPref ? (LANG_LABELS[langPref] || T.auto) : T.auto;
+  }
+
+  function applyTexts() {
+    const resolved = resolveLang(langPref);
+    T = DICTS[resolved];
+    document.documentElement.lang = resolved;
+    document.title = T.app;
+    document.querySelectorAll('[data-t]').forEach(e => { const v = T[e.dataset.t]; if (typeof v === 'string') e.textContent = v; });
+    document.querySelectorAll('[data-t-aria]').forEach(e => { const v = T[e.dataset.tAria]; if (typeof v === 'string') e.setAttribute('aria-label', v); });
+    document.querySelectorAll('[data-t-title]').forEach(e => { const v = T[e.dataset.tTitle]; if (typeof v === 'string') e.setAttribute('title', v); });
+    const av = $('about-version');
+    if (av) {
+      av.textContent = T.aboutVersion(appVersion);
+      av.hidden = !appVersion;
+    }
+    const pv = $('pref-version-val');
+    if (pv) pv.textContent = appVersion || '';
+    const langVal = $('pref-language-val');
+    if (langVal) langVal.textContent = languageSummary();
+    seg($('pref-lang'), langPref);
+    updatePrefsHeader();
+    renderPins();
+    renderUpdates();
+    if (pendingMismatch) renderPinAlert();
+  }
+
+  function postToFrame(msg) {
+    if (!current || !currentOrigin || !frame.contentWindow) return;
+    frame.contentWindow.postMessage(msg, currentOrigin);
+  }
+
+  function applyLanguage(pref, sync = true) {
+    langPref = ['zh-CN', 'en'].includes(pref) ? pref : '';
+    if (langPref) remember('dd-remote-lang', langPref);
+    else forget('dd-remote-lang');
+    applyTexts();
+    setRefreshStatus(refreshStatus);
+    render();
+    if (sync) {
+      tellHost({ type: 'language', lang: resolveLang(langPref), pref: langPref });
+      postToFrame({ type: 'language', lang: langPref });
+    }
+  }
+
+  let state = { state: 'starting' }, phones = [], heroLead = null;
+  const homeCacheKey = 'ios-home-snapshot';
+  let savedHome = {};
+  if (iosHome) {
+    try { savedHome = JSON.parse(recall(homeCacheKey) || '{}') || {}; } catch (_) {}
+  }
+  let cachedPhones = Array.isArray(savedHome.phones) ? savedHome.phones : [];
+  let devicesReady = false, devicesRevision = -1, cacheSettled = false, settleTimer = 0, pinsLoaded = false;
+  let refreshStatus = '', refreshTimer = 0, refreshRequest = null, pullStart = null;
+  let startingSince = 0, startingTick = 0, loginURLInUse = '';
+
+  function renderTailStatus() {
+    const phase = state.state;
+    const canSignIn = phase === 'needs_login' && !!state.url;
+    const waiting = canSignIn && loginURLInUse === state.url;
+    const running = phase === 'running';
+    const failed = phase === 'error';
+    let status, detail;
+    if (phase === 'starting') {
+      if (!startingTick) {
+        startingSince = Date.now();
+        startingTick = setInterval(renderTailStatus, 1000);
+      }
+      const seconds = Math.floor((Date.now() - startingSince) / 1000);
+      status = iosHome && savedHome.signedIn ? T.lastSignedIn : T.tailStarting;
+      detail = seconds >= 10 ? T.tailStartingHint(seconds) : T.tailStartingDetail;
+    } else {
+      clearInterval(startingTick);
+      startingTick = 0;
+      if (!canSignIn) loginURLInUse = '';
+      if (failed) {
+        status = T.tailFailed;
+        detail = state.message || T.errorTitle;
+      } else if (phase === 'needs_approval') {
+        status = T.tailApproval;
+        detail = T.tailApprovalDetail;
+      } else {
+        status = running ? (iosHome && !devicesReady ? T.lastSignedIn : T.signedIn())
+          : waiting ? T.tailWaiting : T.tailSignedOut;
+        detail = waiting ? T.signinWait : T.tailSetup;
+      }
+    }
+    $('tail-status').textContent = status;
+    const detailLine = $('tail-detail');
+    if (detailLine.textContent !== detail) detailLine.textContent = detail;
+    $('tail-dot').classList.toggle('ok', running);
+    $('tail-dot').classList.toggle('err', failed);
+    $('tail-login').hidden = !canSignIn;
+    $('error-retry').hidden = !failed;
+    $('tail-download').hidden = !running;
+  }
+
+  function render() {
+    renderTailStatus();
+    renderPhones();
+
+    // The tailnet host name (dd-remote-ctl-…) means nothing to people; show this computer as "Name (Model)".
+    const signedText = state.state === 'running' ? T.signedIn(computerLabel()) : '';
+    const me = $('me-card');
+    if (me) {
+      me.hidden = !localComputer;
+      if (localComputer) {
+        $('me-name').textContent = computerLabel();
+        $('me-detail').textContent = [localComputer.os, appVersion && `${T.app} ${appVersion}`].filter(Boolean).join(' · ');
+      }
+    }
+
+    const prefAccRow = $('pref-account-row');
+    if (prefAccRow) prefAccRow.hidden = state.state !== 'running';
+    const prefAcc = $('pref-account-name');
+    if (prefAcc) prefAcc.textContent = signedText;
+
+    const pinsVal = $('pref-pins-val');
+    if (pinsVal) pinsVal.textContent = knownPins.size ? T.secPinsCount(knownPins.size) : T.secPinsNone;
+    const pv = $('pref-version-val');
+    if (pv) pv.textContent = appVersion || '';
+    const av = $('about-version');
+    if (av) {
+      av.textContent = T.aboutVersion(appVersion);
+      av.hidden = !appVersion;
+    }
+  }
+
+  const pretty = name => String(name || '').replace(/^dd-remote-/i, '');
+
+  // "Name (Model)", the way both ends show a device; the model is left out when the name already says it.
+  function withModel(name, model) {
+    name = String(name || '').trim();
+    model = String(model || '').trim();
+    if (!model || name.toLowerCase().includes(model.toLowerCase())) return name || model;
+    return resolveLang(langPref) === 'zh-CN' ? `${name}（${model}）` : `${name} (${model})`;
+  }
+  function computerLabel() {
+    return localComputer ? withModel(localComputer.name, localComputer.model) : '';
+  }
+
+  // Names and models are supplied by each Android device after pairing.
+  const ART = ['cobalt', 'obsidian', 'aurora', 'iris', 'sunset', 'glacier'];
+  let phoneInfo = {};
+  try { phoneInfo = JSON.parse(recall('phone-info') || '{}') || {}; } catch (_) { phoneInfo = {}; }
+  function phoneLabel(p, model = true) {
+    if (knownPins.has(p.ip) || (p.cached && p.trusted)) {
+      const info = phoneInfo[p.ip];
+      if (info?.name) return model ? withModel(info.name, info.model) : shortName(info.name);
+      if (p.displayName) return model ? withModel(p.displayName, p.model) : shortName(p.displayName);
+    }
+    return pretty(p.name) || p.ip;
+  }
+  // Home shows the name alone: a bracketed model makes it too long to read at a glance.
+  const shortName = name => String(name || '').replace(/\s*[(（][^()（）]*[)）]\s*$/, '').trim() || String(name || '').trim();
+  function phoneArt(p) {
+    const wallpaper = phoneInfo[p.ip]?.wallpaper;
+    if (ART.includes(wallpaper)) return wallpaper;
+    let hash = 0;
+    for (const ch of String(p.ip || p.name)) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+    return ART[hash % ART.length];
+  }
+  function artElement(p, large) {
+    const art = document.createElement('span');
+    art.className = `device-art art-${phoneArt(p)}${large ? ' lg' : ''}${p.online ? '' : ' off'}`;
+    return art;
+  }
+  function savePhoneInfo(ip, m) {
+    const clip = v => String(v || '').trim().slice(0, 80);
+    const wallpaper = m.wallpaper ?? phoneInfo[ip]?.wallpaper;
+    const next = { name: clip(m.name), model: clip(m.model), wallpaper: ART.includes(wallpaper) ? wallpaper : '' };
+    if (!next.name) return;
+    const before = JSON.stringify(phoneInfo[ip] || {});
+    if (before === JSON.stringify(next)) return;
+    phoneInfo = { ...phoneInfo, [ip]: next };
+    remember('phone-info', JSON.stringify(phoneInfo));
+    renderPhones();
+    sendDevices();
+  }
+  const chevron = '<svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>';
+
+  function phoneStatus(p) {
+    if (p.checking) return T.refreshingDevices;
+    if (p.cached && p.online) return T.lastOnline;
+    return p.online ? [T.online, T.routes[p.route]].filter(Boolean).join(' · ') : T.offlineHint;
+  }
+
+  function phoneRow(p, last) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.ip = p.ip;
+    b.className = 'row' + (p.online ? '' : ' offline');
+    b.disabled = p.cached || !p.online;
+    b.innerHTML = `<span class="phone-row-art"></span><span class="text"><span class="t-body"></span><span class="t-small"><i class="dot${p.online && !p.cached ? ' ok' : ''}"></i><span></span></span></span>` +
+      `<span class="phone-meta-right">${p.ip === last ? `<span class="phone-last">${T.last}</span>` : ''}${!b.disabled ? chevron : ''}</span>`;
+    b.querySelector('.phone-row-art').appendChild(artElement(p, false));
+    b.querySelector('.t-body').textContent = phoneLabel(p, false);
+    const status = p.online || p.checking ? phoneStatus(p) : T.offline;
+    b.querySelector('.t-small span').textContent = [iosHome && p.discovered && T.newlyFound, status].filter(Boolean).join(' · ');
+    b.addEventListener('click', () => { if (!b.disabled) connect(p); });
+    return b;
+  }
+
+  function renderPhoneRows(list, devices, last) {
+    const signature = JSON.stringify([resolveLang(langPref), last, devices.map(p =>
+      [p.ip, p.name, phoneLabel(p), phoneArt(p), p.online, p.route, p.cached, p.discovered, p.checking, knownPins.has(p.ip)])]);
+    if (list.dataset.rendered === signature) return;
+    list.dataset.rendered = signature;
+    const focusedIP = list.contains(document.activeElement) ? document.activeElement?.dataset.ip : '';
+    const rows = devices.map(p => phoneRow(p, last));
+    list.replaceChildren(...rows);
+    if (focusedIP) rows.find(row => row.dataset.ip === focusedIP)?.focus({ preventScroll: true });
+  }
+
+  function renderPhones() {
+    const last = recall('last-phone');
+    const checking = refreshStatus === 'refreshingDevices' && (!devicesReady || state.state === 'starting');
+    const visible = new Map(cachedPhones.map(p => [p.ip, { ...p, cached: true }]));
+    for (const p of phones) visible.set(p.ip, iosHome && !devicesReady ? { ...p, cached: true } : p);
+    const trusted = [...knownPins.keys()].map(ip => visible.get(ip) ||
+      { ip, name: pinsCache.find(p => p.ip === ip)?.name || '', online: false, checking });
+    if (iosHome && !pinsLoaded) {
+      for (const p of cachedPhones) {
+        if (p.trusted && !knownPins.has(p.ip)) trusted.push({ ...p, cached: true });
+      }
+    }
+    trusted.sort((a, b) => (b.online - a.online) || Number(b.route === 'lan') - Number(a.route === 'lan') || Number(b.ip === last) - Number(a.ip === last) ||
+      phoneLabel(a).localeCompare(phoneLabel(b)));
+    const displayed = new Set();
+    const devices = trusted.filter(p => {
+      const pin = knownPins.get(p.ip) || p.ip;
+      if (displayed.has(pin)) return false;
+      displayed.add(pin);
+      return true;
+    });
+    const trustedIPs = new Set(trusted.map(p => p.ip));
+    // Unpaired phones on the local network are never offered: local pairing is by QR code alone.
+    const discovered = [...visible.values()].filter(p => p.online && !trustedIPs.has(p.ip) && p.route !== 'lan')
+      .sort((a, b) => phoneLabel(a).localeCompare(phoneLabel(b)));
+    $('discovered-phones').hidden = iosHome || discovered.length === 0;
+    if (!iosHome) renderPhoneRows($('discovered-list'), discovered, last);
+    const lead = devices.length === 1 ? devices[0] : null;
+    heroLead = lead || null;
+    $('hero-card').hidden = !lead;
+    $('phones').classList.toggle('solo', !!lead);
+    if (lead) {
+      $('hero-title').textContent = phoneLabel(lead, false);
+      $('hero-dot').classList.toggle('on', !!lead.online && !lead.cached);
+      $('hero-status').textContent = phoneStatus(lead);
+      const art = artElement(lead, true);
+      const heroArt = $('hero-art');
+      if (heroArt.dataset.art !== art.className) {
+        heroArt.dataset.art = art.className;
+        heroArt.replaceChildren(art);
+      }
+      $('hero-go').hidden = !lead.online;
+      $('hero-go').disabled = !!lead.cached;
+    }
+    const rows = lead ? [] : devices.slice();
+    if (iosHome) rows.push(...discovered.map(p => ({ ...p, discovered: true })));
+    $('phone-list').hidden = rows.length === 0;
+    renderPhoneRows($('phone-list'), rows, last);
+    const empty = pinsLoaded && !checking && devices.length === 0 && discovered.length === 0;
+    $('empty-stage').hidden = !empty;
+    $('phones').classList.toggle('empty', empty);
+    $('phones-card').hidden = empty || (!lead && rows.length === 0 && $('discovered-phones').hidden);
+    const online = devices.filter(p => p.online && !p.cached).length;
+    $('home-summary').textContent = !checking && devices.length > 1 ? T.devicesSummary(online, devices.length) : '';
+    if (iosHome && pinsLoaded && devicesReady && cacheSettled && state.state !== 'starting' && state.state !== 'error') {
+      const snapshot = {
+        signedIn: state.state === 'running',
+        phones: [...devices, ...discovered].map(({ ip, name, online, route, displayName, model }) =>
+          ({ ip, name, online, route, displayName, model, trusted: knownPins.has(ip) }))
+      };
+      const stored = JSON.stringify(snapshot);
+      if (stored !== JSON.stringify(savedHome)) remember(homeCacheKey, stored);
+      savedHome = snapshot;
+    }
+  }
+
+  async function api(path, body, signal) {
+    const r = await fetch(path, { method: body ? 'POST' : 'GET', headers: { 'X-Key': key, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined, cache: 'no-store', signal });
+    if (!r.ok) throw Object.assign(new Error('api'), { status: r.status });
+    return r.status === 204 ? null : r.json();
+  }
+
+  let autoUpdates = recall('dd-remote-auto-updates') !== 'off';
+  let checkingUpdate = false, updateStatus = '', updateOffer = null;
+  let updateDownload = null, updateFile = '', updateMessage = '', updatePercent = 0, updateAttempt = 1, updateDialogGeneration = 0;
+  const updateDialog = $('update-dialog');
+
+  function renderUpdates() {
+    const statuses = { up_to_date: T.updateCurrent, no_release: T.updateNoRelease, no_asset: T.updateNoAsset,
+      invalid: T.updateInvalid, unsupported: T.updateUnsupported, network: T.updateNetwork };
+    $('update-status').textContent = checkingUpdate ? T.updateChecking : updateOffer ? T.updateAvailable(updateOffer.version) : statuses[updateStatus] || '';
+    $('check-update').disabled = checkingUpdate;
+    $('auto-update').setAttribute('aria-checked', String(autoUpdates));
+    $('open-prefs').classList.toggle('has-update', !!updateOffer);
+    $('pref-update-dot').hidden = $('about-update-dot').hidden = !updateOffer;
+    if (!updateOffer || !updateDialog.open) return;
+    const offer = updateOffer;
+    $('update-title').textContent = T.updateTitle(offer.version);
+    const size = offer.size >= 1024 * 1024 ? offer.size / (1024 * 1024) : offer.size / 1024;
+    $('update-size').textContent = `${new Intl.NumberFormat(document.documentElement.lang, { maximumFractionDigits: 1 }).format(size)} ${offer.size >= 1024 * 1024 ? 'MB' : 'KB'}`;
+    const notes = offer.notes[document.documentElement.lang.startsWith('zh') ? 'zh' : 'en'];
+    if ($('update-notes').dataset.lang !== document.documentElement.lang) renderReleaseNotes(notes);
+    const instruction = { open: T.updateMac, windows: T.updateWindows, linux: T.updateLinux, share: T.updateIOS }[offer.action];
+    $('update-instructions').textContent = instruction || '';
+    $('update-progress').hidden = !updateDownload;
+    $('update-progress').value = updatePercent / 100;
+    $('update-progress').setAttribute('aria-label', T.updateDownloading(updatePercent, updateAttempt));
+    const messages = { ready: T.updateReady, opening: T.updateVerifying, download_failed: T.updateDownloadFailed,
+      integrity: T.updateIntegrity, invalid_apk: T.updateInvalidApk, invalid_publisher: T.updateInvalidPublisher,
+      permission: T.updatePermission, open_failed: T.updateOpenFailed };
+    $('update-message').textContent = updateDownload ? T.updateDownloading(updatePercent, updateAttempt) : messages[updateMessage] || '';
+    $('update-later').textContent = updateDownload ? T.updateCancel : updateFile ? T.updateClose : T.updateLater;
+    $('update-action').disabled = !!updateDownload || updateMessage === 'opening';
+    const actions = { install: T.updateInstall, open: T.updateOpen, windows: T.updateInstall, linux: T.updateFolder, share: T.updateShare };
+    $('update-action').textContent = updateFile ? actions[offer.action] : updateMessage ? T.updateRetry : T.updateDownload;
+  }
+
+  function renderReleaseNotes(notes) {
+    const container = $('update-notes');
+    container.replaceChildren();
+    container.dataset.lang = document.documentElement.lang;
+    let list = null;
+    for (const raw of notes.split('\n')) {
+      const line = raw.trim();
+      if (!line) continue;
+      if (line.startsWith('- ')) {
+        if (!list) { list = document.createElement('ul'); container.append(list); }
+        const item = document.createElement('li');
+        item.textContent = line.slice(2).replace(/\*\*/g, '');
+        list.append(item);
+      } else {
+        list = null;
+        const heading = /^#{1,6} +/.test(line);
+        const item = document.createElement(heading ? 'h3' : 'p');
+        item.textContent = line.replace(/^#{1,6} +|\*\*/g, '');
+        container.append(item);
+      }
+    }
+  }
+
+  function showUpdate() {
+    if (!updateOffer || updateDialog.open) return;
+    remember('dd-remote-announced-update', updateOffer.version);
+    $('update-notes').dataset.lang = '';
+    updateDialog.showModal();
+    renderUpdates();
+  }
+
+  function closeUpdate() {
+    updateDialogGeneration++;
+    updateDownload?.abort();
+    if (updateMessage === 'opening') updateMessage = 'ready';
+    updateDialog.close();
+  }
+
+  function announceUpdateWhenIdle() {
+    if (autoUpdates && updateOffer && recall('dd-remote-announced-update') !== updateOffer.version &&
+        !document.hidden && !current && !addingDevice && $('prefs').hidden && $('pin-alert').hidden) showUpdate();
+  }
+
+  async function checkUpdates(automatic = false) {
+    if (checkingUpdate || updateDownload || updateDialog.open) return;
+    if (!automatic && updateOffer) { showUpdate(); return; }
+    checkingUpdate = true;
+    renderUpdates();
+    try {
+      const result = await api(`/api/updates/check${automatic ? '?auto=1' : ''}`, {});
+      if (updateOffer?.version !== result.offer?.version) { updateFile = ''; updateMessage = ''; }
+      updateStatus = result.status;
+      updateOffer = result.offer || null;
+    } catch (_) { updateStatus = 'network'; }
+    finally { checkingUpdate = false; renderUpdates(); }
+    if (!automatic) showUpdate();
+    else announceUpdateWhenIdle();
+  }
+
+  async function openUpdateFile() {
+    if (!updateOffer || !updateFile || updateMessage === 'opening') return;
+    const generation = updateDialogGeneration;
+    const { version } = updateOffer;
+    const name = updateFile;
+    updateMessage = 'opening';
+    renderUpdates();
+    try {
+      const result = await api('/api/updates/verify', { version });
+      if (generation !== updateDialogGeneration || !updateDialog.open) return;
+      if (result.state === 'ready' && result.name === name) {
+        if (!tellHost({ type: 'open_update', name, version })) window.ddUpdateOpened('open_failed');
+      } else {
+        window.ddUpdateOpened(result.state === 'integrity' ? 'integrity' : 'open_failed');
+      }
+    } catch (_) {
+      if (generation === updateDialogGeneration) window.ddUpdateOpened('open_failed');
+    }
+  }
+
+  window.ddUpdateOpened = result => {
+    if (updateMessage !== 'opening') return;
+    updateMessage = result === 'opened' ? 'ready' : result;
+    if (result === 'open_failed' || result === 'invalid_apk' || result === 'invalid_publisher' || result === 'integrity') updateFile = '';
+    renderUpdates();
+  };
+
+  async function downloadUpdate() {
+    if (updateDownload || !updateOffer) return;
+    if (updateFile) { openUpdateFile(); return; }
+    const offer = updateOffer;
+    const controller = new AbortController();
+    updateDownload = controller;
+    updateMessage = '';
+    updatePercent = 0;
+    updateAttempt = 1;
+    renderUpdates();
+    try {
+      const response = await fetch('/api/updates/download', { method: 'POST', cache: 'no-store', signal: controller.signal,
+        headers: { 'X-Key': key, 'Content-Type': 'application/json' }, body: JSON.stringify({ version: offer.version }) });
+      if (!response.ok) throw new Error('download');
+      const reader = response.body.getReader(), decoder = new TextDecoder();
+      let pending = '', finished = false;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value, { stream: true });
+        const lines = pending.split('\n');
+        pending = lines.pop();
+        for (const line of lines) {
+          const event = JSON.parse(line);
+          if (event.state === 'downloading') {
+            updatePercent = Math.min(100, Math.floor(100 * (event.received || 0) / offer.size));
+            updateAttempt = event.attempt;
+          } else {
+            finished = true;
+            updateMessage = event.state;
+            if (event.state === 'ready' && event.name === offer.name && updateOffer === offer) updateFile = event.name;
+          }
+        }
+        renderUpdates();
+      }
+      if (!finished) throw new Error('download interrupted');
+    } catch (_) {
+      if (!controller.signal.aborted) updateMessage = 'download_failed';
+    } finally {
+      updateDownload = null;
+      renderUpdates();
+    }
+    // The Windows installer closes the controller, so let the user choose Install update first.
+    if (offer.action !== 'windows' && updateFile && updateDialog.open && !controller.signal.aborted) openUpdateFile();
+  }
+
+  $('check-update').addEventListener('click', () => checkUpdates());
+  $('auto-update').addEventListener('click', () => {
+    autoUpdates = !autoUpdates;
+    remember('dd-remote-auto-updates', autoUpdates ? 'on' : 'off');
+    renderUpdates();
+    if (autoUpdates) checkUpdates(true);
+  });
+  $('update-action').addEventListener('click', downloadUpdate);
+  $('update-later').addEventListener('click', closeUpdate);
+  updateDialog.addEventListener('cancel', e => { e.preventDefault(); closeUpdate(); });
+
+  // ---- settings sub-page navigation ----
+  const PREFS_VIEWS = ['root', 'language', 'security', 'about', 'shortcuts', 'privacy', 'licenses', 'license-detail'];
+  const PREFS_PARENTS = {
+    language: 'root',
+    security: 'root',
+    about: 'root',
+    shortcuts: 'about',
+    privacy: 'about',
+    licenses: 'about',
+    'license-detail': 'licenses'
+  };
+
+  function updatePrefsHeader() {
+    const backBtn = $('prefs-back'), title = $('prefs-title');
+    if (backBtn) backBtn.hidden = prefsPage === 'root';
+    if (!title) return;
+    const titles = {
+      root: T.settings,
+      language: T.language,
+      security: T.securityTitle,
+      about: T.aboutTitle,
+      shortcuts: T.shortcutsTitle,
+      privacy: T.privacyTitle,
+      licenses: T.licensesTitle,
+      'license-detail': licenseTitle || T.licensesTitle
+    };
+    title.textContent = titles[prefsPage] || T.settings;
+  }
+
+  function renderAboutDevice() {
+    const c = localComputer || {};
+    const fields = [
+      ['about-name-row', 'about-device-name', c.name],
+      ['about-model-row', 'about-device-model', c.model],
+      ['about-os-row', 'about-device-os', c.os]
+    ];
+    for (const [rowId, valId, value] of fields) {
+      const row = $(rowId), val = $(valId);
+      if (row) row.hidden = !value;
+      if (val && value) val.textContent = value;
+    }
+  }
+
+  async function loadLocalDevice() {
+    if (!localComputer) {
+      try {
+        const device = await api('/api/device');
+        if (!device || typeof device !== 'object') return null;
+        localComputer = device;
+        renderPlatform();
+        render();
+      } catch (_) { return null; }
+    }
+    renderAboutDevice();
+    return localComputer;
+  }
+
+  const DEVICE_ICONS = {
+    android: '<rect x="13" y="4" width="22" height="40" rx="4"/><path d="M21 38h6"/>',
+    ios: '<rect x="13" y="4" width="22" height="40" rx="4"/><path d="M21 38h6"/>',
+    ipados: '<rect x="8" y="5" width="32" height="38" rx="4"/><path d="M21 38h6"/>'
+  };
+  // What differs by the device the app runs on: its picture, and the shortcuts the window around the pages
+  // handles (Command on a Mac, Ctrl on Windows and Linux, none on a phone or tablet).
+  function renderPlatform() {
+    const platform = localComputer?.platform || '';
+    document.documentElement.classList.toggle('desktop', ['macos', 'windows', 'linux'].includes(platform));
+    const icon = $('me-icon');
+    if (icon && DEVICE_ICONS[platform]) icon.innerHTML = DEVICE_ICONS[platform];
+    const keys = $('sc-keys');
+    if (keys) keys.hidden = ['android', 'ios', 'ipados'].includes(platform);
+    document.querySelectorAll('#sc-keys .kbd').forEach(el => {
+      if (!el.dataset.mac) el.dataset.mac = el.textContent;
+      el.textContent = platform === 'macos' || !platform
+        ? el.dataset.mac
+        : el.dataset.mac.replace(/⇧⌘/g, 'Ctrl+Shift+').replace(/⌘/g, 'Ctrl+');
+    });
+  }
+
+  let prefsDirectLicenses = false;
+
+  function showPrefsPage(page) {
+    prefsPage = PREFS_VIEWS.includes(page) ? page : 'root';
+    for (const v of PREFS_VIEWS) {
+      const el = $(`prefs-${v}`);
+      if (el) {
+        el.hidden = v !== prefsPage;
+        if (!el.hidden) el.scrollTop = 0;
+      }
+    }
+    updatePrefsHeader();
+    $('prefs-title').focus({ preventScroll: true });
+    if (prefsPage === 'security') loadPins();
+    if (prefsPage === 'about') loadLocalDevice();
+    if (prefsPage === 'licenses') loadLicenses();
+  }
+
+  function togglePrefs(open, page = 'root', directLicenses = false) {
+    const sheet = $('prefs');
+    if (!sheet) return;
+    prefsDirectLicenses = open && directLicenses;
+    sheet.hidden = !open;
+    $('controller-page').inert = open;
+    $('open-prefs').setAttribute('aria-expanded', String(open));
+    if (open) {
+      if (addingDevice) {
+        stopLanCamera();
+        lanStatus('');
+      }
+      showPrefsPage(page);
+      if (page === 'root') loadPins();
+    } else announceUpdateWhenIdle();
+  }
+
+  let pinsCache = [];
+  async function loadPins() {
+    try {
+      const res = await api('/api/pins');
+      if (!res || !Array.isArray(res.pins)) return;
+      pinsCache = res.pins;
+      knownPins = new Map(res.pins.map(item => [item.ip, item.pin]));
+      pinsLoaded = true;
+      // Resume local discovery for controllers that have already trusted a local peer.
+      if (res.pins.some(({ ip }) => /^(10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(ip))) startLanDiscovery();
+      renderPins();
+      render();
+    } catch (_) {}
+  }
+
+  function renderPins() {
+    const list = $('pins-list'), empty = $('pins-empty'), count = $('pins-count'), val = $('pref-pins-val');
+    if (val) val.textContent = knownPins.size ? T.secPinsCount(knownPins.size) : T.secPinsNone;
+    if (!list || !empty) return;
+    const items = pinsCache.length ? pinsCache : [...knownPins.entries()].map(([ip, pin]) => ({ ip, pin, name: phones.find(p => p.ip === ip)?.name || '' }));
+    if (count) count.textContent = items.length ? T.secPinsCount(items.length) : '';
+    empty.hidden = items.length > 0;
+    list.hidden = items.length === 0;
+    list.innerHTML = '';
+    for (const item of items) {
+      const displayName = phoneLabel(item);
+      const code = formatPin(item.pin);
+      const row = document.createElement('div');
+      row.className = 'pin-row';
+      row.innerHTML = `<div class="pin-row-top"><span class="tile ok">${shieldIcon}</span><span class="text"><span class="t-body"></span><span class="t-small"></span></span></div>` +
+        `<div class="pin-row-code"><span class="pin-code-text"></span><span class="pin-row-actions">` +
+        `<button type="button" class="btn-text pin-copy"></button><button type="button" class="btn-text danger-text pin-forget"></button></span></div>`;
+      row.querySelector('.t-body').textContent = displayName;
+      row.querySelector('.t-small').textContent = item.ip;
+      row.querySelector('.pin-code-text').textContent = code;
+      const copyBtn = row.querySelector('.pin-copy');
+      copyBtn.textContent = T.copy;
+      copyBtn.addEventListener('click', () => copyText(code, copyBtn));
+      const forgetBtn = row.querySelector('.pin-forget');
+      forgetBtn.textContent = T.removeTrust;
+      forgetBtn.addEventListener('click', async () => {
+        if (!confirm(T.removeTrustAsk(displayName))) return;
+        try {
+          await api('/api/pin/reset', { ip: item.ip, forget: true });
+          knownPins.delete(item.ip);
+          pinsCache = pinsCache.filter(x => x.ip !== item.ip);
+          renderPins();
+          render();
+        } catch (_) {}
+      });
+      list.appendChild(row);
+    }
+  }
+
+  async function loadLicenses() {
+    const list = $('licenses-list'), empty = $('licenses-empty');
+    if (!list) return;
+    try {
+      const res = await api('/api/licenses');
+      const files = Array.isArray(res?.files) ? res.files : [];
+      list.hidden = files.length === 0;
+      if (empty) empty.hidden = files.length > 0;
+      list.innerHTML = '';
+      for (const name of files) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'row no-tile';
+        b.innerHTML = `<span class="text"><span class="t-body"></span></span>${chevron}`;
+        b.querySelector('.t-body').textContent = name.replace(/\.txt$/i, '');
+        b.addEventListener('click', async () => {
+          try {
+            const detail = await api(`/api/licenses?name=${encodeURIComponent(name)}`);
+            licenseTitle = name.replace(/\.txt$/i, '');
+            const pre = $('license-text');
+            if (pre) pre.textContent = detail?.text || '';
+            showPrefsPage('license-detail');
+          } catch (_) {}
+        });
+        list.appendChild(b);
+      }
+    } catch (_) {
+      list.hidden = true;
+      if (empty) empty.hidden = false;
+    }
+  }
+
+  const copyFeedbackTimers = new WeakMap();
+  async function copyText(text, btn) {
+    if (!text) return;
+    let copied = false;
+    if (inApp) {
+      copied = tellHost({ type: 'copy', text });
+    } else {
+      try {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      } catch (_) {}
+    }
+    if (!btn) return;
+    clearTimeout(copyFeedbackTimers.get(btn));
+    btn.textContent = copied ? T.copied : T.copyFailed;
+    copyFeedbackTimers.set(btn, setTimeout(() => {
+      copyFeedbackTimers.delete(btn);
+      btn.textContent = T[btn.dataset.t || 'copy'];
+    }, 1500));
+  }
+
+  // ---- first-trust & key mismatch verification sheet ----
+  function renderPinAlert() {
+    const sheet = $('pin-alert');
+    if (!sheet || !pendingMismatch) return;
+    const isFirst = pendingMismatch.mode === 'first';
+    const name = pretty(pendingMismatch.name) || pendingMismatch.ip;
+    const icon = $('pin-alert-icon');
+    if (icon) icon.className = isFirst ? 'tile ok lg' : 'tile err lg';
+    const title = $('pin-alert-title');
+    if (title) title.textContent = isFirst ? T.pinFirstTitle(name) : T.pinAlertTitle(name);
+    const desc = $('pin-alert-desc');
+    if (desc) desc.textContent = isFirst ? T.pinFirstDesc : T.pinAlertDesc;
+    const oldRow = $('pin-old-row');
+    if (oldRow) oldRow.hidden = isFirst;
+    const oldEl = $('pin-old'), newEl = $('pin-new');
+    if (oldEl) oldEl.textContent = formatPin(pendingMismatch.oldPin);
+    if (newEl) newEl.textContent = formatPin(pendingMismatch.newPin);
+    const hint = $('pin-check-hint');
+    if (hint) hint.textContent = isFirst ? T.pinFirstHint : T.pinCheckHint;
+    const cancelBtn = $('pin-cancel');
+    if (cancelBtn) {
+      cancelBtn.textContent = isFirst ? T.pinFirstCancel : T.pinKeepBlocked;
+      cancelBtn.className = isFirst ? 'btn secondary' : 'btn primary';
+    }
+    const trustBtn = $('pin-trust');
+    if (trustBtn) {
+      trustBtn.hidden = !pendingMismatch.newPin;
+      trustBtn.textContent = isFirst ? T.pinFirstTrust : T.pinTrustNew;
+      trustBtn.className = isFirst ? 'btn primary' : 'btn danger-soft';
+    }
+    sheet.hidden = false;
+  }
+
+  function closePinAlert() {
+    pendingMismatch = null;
+    const sheet = $('pin-alert');
+    if (sheet) sheet.hidden = true;
+  }
+
+  // ---- reaching an Android device: the core opens a tunnel, then its page loads in the frame and says hello.
+  const WARN_AFTER = 3, LOAD_MS = 15000;
+  let current = null, currentOrigin = '', routeEndpoint = '', routeRequest = null, routeTimer = 0, dialTry = 1, dialTimer = 0, dialTick = 0, helloed = false;
+  let dialGeneration = 0;
+  const frame = $('phone-frame');
+  let pendingTunnel = null;
+  window.ddTunnelReady = port => {
+    if (pendingTunnel?.port !== port) return;
+    const { url } = pendingTunnel;
+    pendingTunnel = null;
+    frame.src = url;
+  };
+  // How far the window reaches past the safe area (the camera, the Home indicator), from a phone or tablet's app.
+  let safeArea = null;
+  window.ddSafeArea = insets => {
+    safeArea = insets;
+    if (helloed) postToFrame({ type: 'safe_area', ...insets });
+  };
+  let keyboardInset = null;
+
+  // The app's own keyboard (iOS): its text and keys go to the Android device's page as they come.
+  let nativeKeyboard = false;
+  window.ddEnableNativeKeyboard = () => {
+    nativeKeyboard = true;
+    if (helloed) postToFrame({ type: 'native_keyboard_ready' });
+  };
+  window.ddNativeInput = input => {
+    if (helloed && input && typeof input === 'object') postToFrame({ ...input, type: 'native_input' });
+  };
+
+  window.ddKeyboardInset = bottom => {
+    keyboardInset = bottom;
+    if (helloed) postToFrame({ type: 'keyboard_inset', bottom });
+  };
+
+  function showRemote(on) {
+    if (on) { showAddDevice(false); togglePrefs(false); closePinAlert(); }
+    $('remote').hidden = !on;
+    document.querySelector('.page').hidden = on;
+    if (!on) {
+      dialGeneration++;
+      frame.src = 'about:blank';
+      pendingTunnel = null;
+      tellHost({ type: 'tunnel', port: 0 });
+      current = null;
+      currentOrigin = '';
+      routeEndpoint = ''; clearTimeout(routeTimer);
+      clearTimeout(dialTimer);
+      clearInterval(dialTick);
+      tellHost({ type: 'plain' });
+      render();
+      announceUpdateWhenIdle();
+    }
+  }
+
+  function dial(kind) {
+    $('dial').hidden = kind === null;
+    if (kind === null) { clearInterval(dialTick); return; }
+    const failed = kind === 'failed';
+    const name = current ? phoneLabel(current) : '';
+    $('dial-spin').hidden = failed;
+    const icon = $('dial-icon');
+    if (icon) icon.hidden = !failed;
+    $('dial-why').hidden = !failed;
+    const local = current?.route === 'lan';
+    $('dial-why-remote').hidden = local;
+    $('dial-why-tail').hidden = local;
+    $('dial-why-lan').hidden = !local;
+    $('dial-actions').hidden = !failed;
+    $('dial-cancel').hidden = failed;
+    $('dial-title').textContent = failed ? T.dialFailed(name) : T.dialing(name);
+    const paint = () => {
+      const attempt = T.attempt(dialTry);
+      $('dial-detail').textContent = failed ? [T.autoRetry, attempt].filter(Boolean).join(' · ') : attempt;
+    };
+    paint();
+    clearInterval(dialTick);
+    dialTick = setInterval(paint, 1000);
+  }
+
+  async function connect(p, attempt = 1) {
+    const generation = ++dialGeneration;
+    pendingTunnel = null;
+    if (attempt === 1) remember('last-phone', p.ip);
+    current = p; routeEndpoint = p.ip; dialTry = attempt; helloed = false;
+    clearTimeout(routeTimer);
+    $('phones-error').textContent = '';
+    showRemote(true);
+    dial(attempt > WARN_AFTER ? 'failed' : 'dialing');
+    clearTimeout(dialTimer);
+    const again = () => {
+      if (generation !== dialGeneration) return;
+      if (attempt >= WARN_AFTER) dial('failed');
+      dialTimer = setTimeout(() => {
+        if (generation === dialGeneration && !helloed) connect(p, attempt + 1);
+      }, attempt >= WARN_AFTER ? 5000 : 800);
+    };
+    let res;
+    try { res = await api('/api/connect', { ip: p.ip, name: p.name, retry: attempt > 1 }); }
+    catch (_) { again(); return; }
+    if (generation !== dialGeneration) return;
+    if (res && res.needsTrust && res.pin) {
+      showRemote(false);
+      pendingMismatch = { mode: 'first', ip: res.ip || p.ip, name: res.name || p.name, oldPin: '', newPin: res.pin };
+      renderPinAlert();
+      return;
+    }
+    const url = res?.url;
+    const origin = originOf(url);
+    const port = Number(/^http:\/\/127\.0\.0\.1:(\d+)$/.exec(origin)?.[1]);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) { again(); return; }
+    routeEndpoint = res.endpoint || p.ip;
+    currentOrigin = origin;
+    if (inApp) {
+      pendingTunnel = { url, port };
+      if (!tellHost({ type: 'tunnel', port })) { again(); return; }
+    } else frame.src = url;
+    dialTimer = setTimeout(() => { if (!helloed) again(); }, LOAD_MS);
+  }
+
+  function sendDevices() {
+    if (!current) return;
+    postToFrame({ type: 'devices', phones: phones.map(p => ({ ...p, label: phoneLabel(p), art: phoneArt(p) })), current: routeEndpoint || current.ip,
+      currentName: current.name, currentLabel: phoneLabel(current) });
+  }
+
+  async function recoverRoute() {
+    if (!current || !helloed || routeRequest === dialGeneration) return;
+    clearTimeout(routeTimer);
+    const generation = dialGeneration;
+    routeRequest = generation;
+    try {
+      const result = await api('/api/route', { ip: current.ip });
+      if (generation !== dialGeneration || !result.endpoint) return;
+      routeEndpoint = result.endpoint;
+      sendDevices();
+      if (result.changed) postToFrame({ type: 'route_changed' });
+    } catch (_) {
+      // Keep retrying the current route while discovery updates its candidates.
+    } finally {
+      if (routeRequest === generation) routeRequest = null;
+    }
+  }
+
+  function networkChanged() {
+    if (!current) return;
+    if (helloed) {
+      postToFrame({ type: 'network_changed' });
+      recoverRoute();
+    } else connect(current, dialTry + 1);
+  }
+
+  function updatePhones(next) {
+    const ip = current?.ip;
+    const wasOnline = phones.some(p => p.ip === ip && p.online);
+    const oldLAN = new Set(phones.filter(p => p.route === 'lan' && p.online).map(p => p.ip));
+    phones = next;
+    if (cachedPhones.length && pinsLoaded) {
+      const received = new Set(next.map(p => p.ip));
+      cachedPhones = cachedPhones.filter(p => !received.has(p.ip));
+    }
+    sendDevices();
+    if (ip && (!phones.some(p => p.ip === routeEndpoint && p.online) ||
+        phones.some(p => p.route === 'lan' && p.online && !oldLAN.has(p.ip)))) {
+      clearTimeout(routeTimer);
+      routeTimer = setTimeout(recoverRoute, 500);
+    } else if (!wasOnline && phones.some(p => p.ip === ip && p.online)) networkChanged();
+  }
+
+  // What the Android device's page asks of the window around it. Strict origin match against the active tunnel.
+  window.addEventListener('message', e => {
+    if (!current || e.source !== frame.contentWindow || !e.data || typeof e.data.dd !== 'object') return;
+    if (!currentOrigin || e.origin !== currentOrigin) return;
+    const m = e.data.dd;
+    switch (m.type) {
+      case 'hello':
+        startLanDiscovery();
+        helloed = true; clearTimeout(dialTimer); dial(null);
+        if (safeArea) postToFrame({ type: 'safe_area', ...safeArea });
+        if (nativeKeyboard) postToFrame({ type: 'native_keyboard_ready' });
+        if (keyboardInset !== null) postToFrame({ type: 'keyboard_inset', bottom: keyboardInset });
+        {
+          const target = e.source;
+          const targetOrigin = currentOrigin;
+          const ip = current?.ip || '';
+          target.postMessage({ type: 'language', lang: langPref }, targetOrigin);
+          target.postMessage({ type: 'version', version: appVersion, appUpdates: true }, targetOrigin);
+          if (ip) {
+            api(`/api/pin?ip=${encodeURIComponent(ip)}`)
+              .then(res => {
+                if (res && res.pin) {
+                  knownPins.set(ip, res.pin);
+                  target.postMessage({ type: 'phone_pin', pin: res.pin }, targetOrigin);
+                }
+              })
+              .catch(() => {});
+          }
+          const tokenPromise = ip
+            ? api(`/api/token?ip=${encodeURIComponent(ip)}`).then(res => res?.token || '').catch(() => '')
+            : Promise.resolve('');
+          Promise.all([
+            loadLocalDevice(),
+            tokenPromise
+          ]).then(([device, tok]) => {
+            if (device) target.postMessage({ type: 'device', device }, targetOrigin);
+            target.postMessage({ type: 'token', token: tok || '' }, targetOrigin);
+            if (ip === current?.ip && targetOrigin === currentOrigin) recoverRoute();
+          });
+        }
+        sendDevices();
+        break;
+      case 'token': {
+        if (!current?.ip) break;
+        api('/api/token', { ip: current.ip, token: m.token ? String(m.token) : '' }).catch(() => {});
+        break;
+      }
+      case 'open': {
+        if (typeof m.url === 'string' && ALLOWED_FRAME_URLS.has(m.url)) openExternal(m.url);
+        break;
+      }
+      case 'open_licenses': togglePrefs(true, 'licenses', true); break;
+      case 'open_updates':
+        togglePrefs(true, 'about');
+        checkUpdates();
+        break;
+      case 'language': applyLanguage(m.lang || '', false); tellHost({ type: 'language', lang: resolveLang(langPref), pref: langPref }); break;
+      case 'screen': case 'pair': case 'plain': case 'remote_keyboard': case 'haptic': case 'native_keyboard': case 'status_bar': tellHost(m); break;
+      // The page's lock asks this computer's owner; only the window around the page can do that.
+      case 'unlock_request': tellHost({ type: 'unlock_request' }); break;
+      case 'link':
+        if (m.state === 'lost' || m.state === 'failed') recoverRoute();
+        else clearTimeout(routeTimer);
+        break;
+      case 'devices': sendDevices(); break;
+      case 'phone_info': if (current?.ip) savePhoneInfo(current.ip, m); break;
+      case 'phones': showRemote(false); break;
+      case 'switch': { const p = phones.find(x => x.ip === m.ip); if (p && p.online) connect(p); break; }
+    }
+  });
+
+  window.ddShowPhones = () => showRemote(false);
+  window.ddUnlockResult = ok => { if (current && helloed) postToFrame({ type: 'unlock_result', ok: ok === true }); };
+  window.ddOpenSettings = () => {
+    if (current && helloed) postToFrame({ type: 'open_settings' });
+    else togglePrefs(true, 'root');
+  };
+  let addingDevice = false;
+  let nativeDiscoveryTimer, lanCamera, lanScanTimer, lanGeneration = 0, lanPairing = false;
+  const lanStatus = key => { $('lan-status').textContent = key ? T[key] : ''; };
+
+  function startLanDiscovery() {
+    api('/api/lan/discover', {}).catch(() => {});
+    tellHost({ type: 'lan_discover' });
+    if (!nativeDiscoveryTimer) {
+      nativeDiscoveryTimer = setInterval(() => tellHost({ type: 'lan_discover' }), 5000);
+    }
+  }
+
+  function showAddDevice(open, focus = false) {
+    if (addingDevice === open) return;
+    addingDevice = open;
+    if (!open) {
+      stopLanCamera();
+      lanStatus('');
+    }
+    $('device-home').hidden = open;
+    $('add-device-page').hidden = !open;
+    if (focus) $(open ? 'connection-heading' : 'add-device').focus();
+    if (!open) announceUpdateWhenIdle();
+  }
+
+  function stopLanCamera() {
+    lanGeneration++;
+    clearInterval(lanScanTimer);
+    lanCamera?.getTracks().forEach(track => track.stop());
+    lanCamera = null;
+    const preview = $('lan-preview');
+    if (preview) { preview.srcObject = null; preview.hidden = true; }
+  }
+
+  function decodeLanQR(image, width, height) {
+    if (!width || !height || width * height > 40_000_000 || !window.jsQR) return '';
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 960 / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+    const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    return window.jsQR(data.data, data.width, data.height, { inversionAttempts: 'dontInvert' })?.data || '';
+  }
+
+  async function pairLanQR(invitation) {
+    if (lanPairing || !addingDevice) return;
+    stopLanCamera();
+    if (!invitation.startsWith('ddremote://lan?') || invitation.length > 256) {
+      lanStatus('lanQrInvalid');
+      return;
+    }
+    lanPairing = true;
+    $('lan-camera').disabled = $('lan-image').disabled = true;
+    const generation = lanGeneration;
+    lanStatus('lanPairing');
+    try {
+      const phone = await api('/api/lan/pair', { invitation });
+      if (phone.displayName) savePhoneInfo(phone.ip, { name: phone.displayName, model: phone.model });
+      if (generation === lanGeneration) showAddDevice(false, true);
+    } catch (_) {
+      if (generation === lanGeneration) lanStatus('lanPairFailed');
+    } finally {
+      lanPairing = false;
+      $('lan-camera').disabled = $('lan-image').disabled = false;
+    }
+  }
+
+  async function scanLanImage(src) {
+    if (!addingDevice || lanPairing) return;
+    if (!src) { lanStatus('lanQrInvalid'); return; }
+    const generation = lanGeneration;
+    const image = new Image();
+    image.src = src;
+    try {
+      await image.decode();
+      if (generation !== lanGeneration) return;
+      const invitation = decodeLanQR(image, image.naturalWidth, image.naturalHeight);
+      if (invitation) await pairLanQR(invitation);
+      else lanStatus('lanQrInvalid');
+    } catch (_) { if (generation === lanGeneration) lanStatus('lanQrInvalid'); }
+  }
+
+  $('lan-image')?.addEventListener('click', () => {
+    if (lanPairing || !addingDevice) return;
+    stopLanCamera();
+    lanStatus('');
+    if (/Android/i.test(navigator.userAgent || '')) tellHost({ type: 'lan_qr_file' });
+    else $('lan-file').click();
+  });
+  window.ddLanImage = base64 => {
+    if (typeof base64 === 'string' && base64.length <= 2_000_000)
+      void scanLanImage(base64 ? 'data:image/jpeg;base64,' + base64 : '');
+  };
+  $('lan-file')?.addEventListener('change', async e => {
+    const file = e.currentTarget.files?.[0];
+    e.currentTarget.value = '';
+    if (!file || !addingDevice) return;
+    if (file.size > 12 * 1024 * 1024) { lanStatus('lanQrInvalid'); return; }
+    const url = URL.createObjectURL(file);
+    try { await scanLanImage(url); }
+    finally { URL.revokeObjectURL(url); }
+  });
+  $('lan-camera')?.addEventListener('click', async () => {
+    if (lanPairing || !addingDevice) return;
+    stopLanCamera();
+    lanStatus('');
+    const generation = lanGeneration;
+    const preview = $('lan-preview');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false });
+      if (generation !== lanGeneration) { stream.getTracks().forEach(track => track.stop()); return; }
+      lanCamera = stream;
+      preview.srcObject = stream;
+      preview.hidden = false;
+      lanStatus('lanScanning');
+      lanScanTimer = setInterval(() => {
+        try {
+          const invitation = decodeLanQR(preview, preview.videoWidth, preview.videoHeight);
+          if (invitation) void pairLanQR(invitation);
+        } catch (_) {}
+      }, 250);
+    } catch (_) {
+      if (generation === lanGeneration) lanStatus('lanCameraOff');
+    }
+  });
+  window.ddLanFound = ip => {
+    if (typeof ip === 'string') api('/api/lan/discovered', { ip }).catch(() => {});
+  };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) stopLanCamera(); });
+  window.addEventListener('pagehide', () => { stopLanCamera(); clearInterval(nativeDiscoveryTimer); });
+
+  $('open-prefs')?.addEventListener('click', () => togglePrefs(true, 'root'));
+  $('add-device').addEventListener('click', () => showAddDevice(true, true));
+  $('add-device-back').addEventListener('click', () => showAddDevice(false, true));
+  $('add-open-site')?.addEventListener('click', () => openExternal('https://dd-remote.ybblab.com'));
+  $('add-copy-site')?.addEventListener('click', () => copyText('https://dd-remote.ybblab.com', $('add-copy-site')));
+  $('hero-go')?.addEventListener('click', () => { if (heroLead?.online && !heroLead.cached) connect(heroLead); });
+  function closePrefs() {
+    togglePrefs(false);
+    $(addingDevice ? 'connection-heading' : 'open-prefs').focus();
+  }
+  $('close-prefs')?.addEventListener('click', closePrefs);
+  $('prefs-back')?.addEventListener('click', () => {
+    if (prefsDirectLicenses && prefsPage === 'licenses') { togglePrefs(false); return; }
+    showPrefsPage(PREFS_PARENTS[prefsPage] || 'root');
+  });
+  $('open-language')?.addEventListener('click', () => showPrefsPage('language'));
+  $('open-security')?.addEventListener('click', () => showPrefsPage('security'));
+  $('open-about')?.addEventListener('click', () => showPrefsPage('about'));
+  $('open-shortcuts')?.addEventListener('click', () => showPrefsPage('shortcuts'));
+  $('open-privacy')?.addEventListener('click', () => showPrefsPage('privacy'));
+  $('open-licenses')?.addEventListener('click', () => showPrefsPage('licenses'));
+
+  // Closes the topmost sheet or settings page; false when there is none.
+  function closeTop() {
+    if (updateDialog.open) { closeUpdate(); return true; }
+    if ($('pin-alert') && !$('pin-alert').hidden) { closePinAlert(); return true; }
+    if ($('prefs') && !$('prefs').hidden) {
+      if (prefsDirectLicenses && prefsPage === 'licenses') { togglePrefs(false); return true; }
+      const parent = PREFS_PARENTS[prefsPage];
+      if (parent) showPrefsPage(parent);
+      else closePrefs();
+      return true;
+    }
+    if (addingDevice) {
+      showAddDevice(false, true);
+      return true;
+    }
+    return false;
+  }
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && closeTop()) e.preventDefault(); });
+  // The system's Back (Android): close what is open, then leave the Android device for the list; false at the
+  // list itself, so the window can do what Back does there.
+  window.ddBack = () => {
+    if (closeTop()) return true;
+    if (!current) return false;
+    showRemote(false);
+    return true;
+  };
+
+  $('pref-lang')?.addEventListener('click', e => {
+    const b = e.target.closest('button[data-v]');
+    if (b) applyLanguage(b.dataset.v, true);
+  });
+
+  const openExternal = url => {
+    if (inApp) tellHost({ type: 'open', url }); else window.open(url, '_blank', 'noopener');
+  };
+  $('open-website')?.addEventListener('click', () => openExternal('https://dd-remote.ybblab.com'));
+  $('open-source')?.addEventListener('click', () => openExternal('https://github.com/ybblab/DD-Remote'));
+
+  $('dial-retry')?.addEventListener('click', () => current && connect(current));
+  $('dial-back')?.addEventListener('click', () => showRemote(false));
+  $('dial-cancel')?.addEventListener('click', () => showRemote(false));
+
+  $('error-retry')?.addEventListener('click', async () => {
+    const previous = state;
+    const restarting = { state: 'starting' };
+    state = restarting;
+    renderTailStatus();
+    try { await api('/api/restart', {}); }
+    catch (_) {
+      if (state === restarting) {
+        state = previous;
+        renderTailStatus();
+      }
+    }
+  });
+
+  $('pin-close')?.addEventListener('click', closePinAlert);
+  $('pin-cancel')?.addEventListener('click', closePinAlert);
+  $('pin-trust')?.addEventListener('click', async () => {
+    if (!pendingMismatch || !pendingMismatch.newPin) return;
+    const { mode, ip, name, newPin } = pendingMismatch;
+    if (mode !== 'first' && !confirm(T.pinTrustConfirm(formatPin(newPin)))) return;
+    try {
+      await api('/api/pin/reset', { ip, newPin });
+      knownPins.set(ip, newPin);
+      closePinAlert();
+      const target = phones.find(p => p.ip === ip) || { ip, name: name || ip, online: true };
+      connect(target);
+    } catch (_) {
+      closePinAlert();
+      $('phones-error').textContent = T.pinChanged;
+    }
+  });
+
+  $('open-login')?.addEventListener('click', () => {
+    if (state.state !== 'needs_login' || !state.url) return;
+    loginURLInUse = state.url;
+    openExternal(state.url);
+    renderTailStatus();
+  });
+  $('copy-login')?.addEventListener('click', () => copyText(state.url, $('copy-login')));
+  $('sign-out')?.addEventListener('click', async () => {
+    if (!confirm(T.signOutAsk)) return;
+    refreshRequest?.abort();
+    refreshRequest = null;
+    setRefreshStatus('');
+    togglePrefs(false);
+    knownPins.clear();
+    pinsCache = [];
+    forget('last-phone');
+    forget('tokens');
+    try { await api('/api/logout', {}); } catch (_) {}
+    if (iosHome) {
+      forget(homeCacheKey);
+      savedHome = {};
+      cachedPhones = [];
+      phones = phones.filter(p => p.route === 'lan');
+      devicesReady = false;
+    }
+    state = { state: 'starting' }; render();
+  });
+
+  function setRefreshStatus(status) {
+    refreshStatus = status;
+    $('refresh-devices').setAttribute('aria-busy', String(status === 'refreshingDevices'));
+    $('devices-refresh-status').textContent = T[status] || '';
+  }
+
+  function finishRefresh(status) {
+    if (refreshStatus !== 'refreshingDevices') return;
+    clearTimeout(refreshTimer);
+    setRefreshStatus(status);
+    if (status) refreshTimer = setTimeout(() => setRefreshStatus(''), 2200);
+  }
+
+  async function refreshDevices(automatic = false) {
+    if (refreshStatus === 'refreshingDevices') return;
+    clearTimeout(refreshTimer);
+    pullStart = null;
+    setRefreshStatus('refreshingDevices');
+    renderPhones();
+    if (nativeDiscoveryTimer) startLanDiscovery();
+    const request = refreshRequest = new AbortController();
+    const timeout = setTimeout(() => request.abort(), 25000);
+    try {
+      const snapshot = await api('/api/devices/refresh', {}, request.signal);
+      if (request !== refreshRequest) return;
+      if (snapshot.state.state !== 'error' && snapshot.state.state !== 'starting') {
+        cachedPhones = cachedPhones.filter(p => p.route === 'lan');
+      }
+      applyDeviceSnapshot(snapshot);
+      const status = { running: 'refreshedDevices', needs_login: 'signinOpen', needs_approval: 'tailApproval' }[state.state];
+      finishRefresh(automatic && status ? '' : status || 'refreshDevicesFailed');
+      render();
+    } catch (err) {
+      if (request === refreshRequest) {
+        finishRefresh(err.status === 504 || request.signal.aborted ? 'refreshSyncTimeout' : 'refreshDevicesFailed');
+        renderPhones();
+      }
+    } finally {
+      clearTimeout(timeout);
+      if (request === refreshRequest) refreshRequest = null;
+    }
+  }
+
+  $('refresh-devices').addEventListener('click', () => refreshDevices());
+  if (iosHome) {
+    const home = document.querySelector('.page');
+    home.addEventListener('touchstart', e => {
+      pullStart = !addingDevice && window.scrollY === 0 && e.touches.length === 1 &&
+        refreshStatus !== 'refreshingDevices' ? e.touches[0].clientY : null;
+    }, { passive: true });
+    home.addEventListener('touchmove', e => {
+      if (pullStart === null || e.touches.length !== 1) return;
+      const distance = e.touches[0].clientY - pullStart;
+      if (distance > 0 && e.cancelable) e.preventDefault();
+      if (distance < 0) pullStart = null;
+      if (distance >= 56) {
+        clearTimeout(refreshTimer);
+        setRefreshStatus('pullToRefresh');
+      } else if (refreshStatus === 'pullToRefresh') setRefreshStatus('');
+    }, { passive: false });
+    home.addEventListener('touchend', () => {
+      pullStart = null;
+      if (refreshStatus === 'pullToRefresh') refreshDevices();
+    });
+    home.addEventListener('touchcancel', () => {
+      pullStart = null;
+      if (refreshStatus === 'pullToRefresh') setRefreshStatus('');
+    });
+  }
+
+  function applyDeviceSnapshot(m) {
+    // A refresh response and the live stream can reach the page in either order.
+    if (m.revision < devicesRevision) return;
+    devicesRevision = m.revision;
+    const signedInBefore = state.state === 'running';
+    devicesReady = true;
+    state = m.state;
+    if (m.version && m.version !== appVersion) {
+      appVersion = m.version;
+      postToFrame({ type: 'version', version: appVersion, appUpdates: true });
+    }
+    updatePhones(m.phones);
+    if (addingDevice && !signedInBefore && state.state === 'running') showAddDevice(false);
+    if (iosHome && !cacheSettled && !settleTimer && state.state !== 'starting' && state.state !== 'error') {
+      // Local discovery can finish after the first snapshot on a cold start.
+      settleTimer = setTimeout(() => {
+        settleTimer = 0;
+        if (!devicesReady || state.state === 'starting' || state.state === 'error') return;
+        cachedPhones = [];
+        cacheSettled = true;
+        render();
+      }, cachedPhones.length ? 5000 : 0);
+    }
+  }
+
+  let events, eventRetry;
+  function listen() {
+    clearTimeout(eventRetry);
+    events?.close();
+    const stream = events = new EventSource(`/api/events?k=${encodeURIComponent(key)}`);
+    stream.onmessage = e => {
+      if (stream !== events) return;
+      let m; try { m = JSON.parse(e.data); } catch (_) { return; }
+      if (m.state) applyDeviceSnapshot(m);
+      else if (m.type === 'network_changed') networkChanged();
+      else if (m.type === 'phone_pin') {
+        // A device just paired: return to the list so the user can choose when to connect.
+        if (m.pin && !knownPins.has(m.ip) && addingDevice) showAddDevice(false);
+        if (m.pin) knownPins.set(m.ip, m.pin);
+        else knownPins.delete(m.ip);
+        if (current && m.ip === current.ip && m.pin) postToFrame({ type: 'phone_pin', pin: m.pin });
+      }
+      else if (m.type === 'pin_mismatch') {
+        showRemote(false);
+        if (m.ip && (m.oldPin || m.newPin)) {
+          pendingMismatch = { mode: 'mismatch', ip: m.ip, name: m.name || '', oldPin: m.oldPin || '', newPin: m.newPin || '' };
+          renderPinAlert();
+        } else {
+          $('phones-error').textContent = T.pinChanged;
+        }
+      }
+      render();
+    };
+    stream.onerror = () => {
+      if (stream !== events) return;
+      stream.close();
+      events = null;
+      devicesReady = false;
+      if (!iosHome) phones = phones.map(p => p.route === 'lan' ? p : { ...p, route: '' });
+      sendDevices();
+      render();
+      eventRetry = setTimeout(listen, 1500);
+    };
+  }
+  window.ddRefreshState = () => {
+    listen();
+    if (!current) refreshDevices(true);
+  };
+  tellHost({ type: 'plain' });
+  applyLanguage(langPref, true);
+  listen();
+  refreshDevices(true);
+  if (autoUpdates) checkUpdates(true);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && autoUpdates) {
+      announceUpdateWhenIdle();
+      checkUpdates(true);
+    }
+  });
+  if (iosHome && cachedPhones.some(p => p.route === 'lan')) startLanDiscovery();
+  loadLocalDevice();
+  loadPins();
+})();

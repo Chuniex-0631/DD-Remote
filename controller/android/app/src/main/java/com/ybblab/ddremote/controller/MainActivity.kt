@@ -1,0 +1,503 @@
+// SPDX-FileCopyrightText: 2026 ybblab
+// SPDX-License-Identifier: Apache-2.0
+
+package com.ybblab.ddremote.controller
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.text.Html
+import android.util.Base64
+import android.view.HapticFeedbackConstants
+import android.view.View
+import android.view.WindowManager
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_WEAK
+import androidx.biometric.BiometricManager.Authenticators.DEVICE_CREDENTIAL
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import com.ybblab.ddremote.controller.ddcore.Ddcore
+import com.ybblab.ddremote.controller.ddcore.Host
+import com.ybblab.ddremote.update.ApkInstaller
+import com.ybblab.ddremote.update.stableReleaseVersion
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.Executors
+
+/**
+ * The Android window around the shared core and pages, the counterpart of controller/macos: it starts the core
+ * (linked in as a library), shows its pages and the phone's in a WebView, and does for the pages what only the
+ * system can (controller/README.md lists the messages).
+ */
+class MainActivity : AppCompatActivity() {
+    private lateinit var web: WebView
+    private lateinit var frame: FrameLayout
+    private lateinit var keys: SealedKeys
+    private lateinit var network: NetworkWatch
+    private val worker = Executors.newSingleThreadExecutor()
+    private val apkInstaller by lazy { ApkInstaller(this) }
+    private val prefs by lazy { getSharedPreferences("window", MODE_PRIVATE) }
+    @Volatile private var shellUrl: Uri? = null
+    @Volatile private var tunnelPort = 0
+    private var listening = false
+    private var showingMessage = false
+    private var fullScreenView: View? = null
+    private var remoteKeyboard = false
+    private var keyboardInset = 0
+    private var edgeToEdge = false
+    private var publishedEdgeToEdge = false
+    private var safeArea = IntArray(4) { -1 }
+    private var statusBarRevision = 0L
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        keys = SealedKeys(this)
+        network = NetworkWatch(this)
+        web = try {
+            WebView(this)
+        } catch (e: Exception) { // no usable WebView on this device
+            setContentView(FrameLayout(this))
+            android.app.AlertDialog.Builder(this).setMessage(R.string.no_webview).setOnDismissListener { finish() }.show()
+            return
+        }
+        frame = FrameLayout(this).apply { addView(web, FrameLayout.LayoutParams(-1, -1)) }
+        setContentView(frame)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        ViewCompat.setOnApplyWindowInsetsListener(frame) { v, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            val typing = !remoteKeyboard && ime.bottom > bars.bottom
+            if (edgeToEdge) {
+                // Let the page paint behind the system bars and keep its controls inside the safe area.
+                v.setPadding(0, 0, 0, if (typing) ime.bottom else 0)
+                publishSafeArea(bars.top, bars.left, if (typing) 0 else bars.bottom, bars.right)
+            } else {
+                v.setPadding(bars.left, bars.top, bars.right, if (remoteKeyboard) bars.bottom else maxOf(bars.bottom, ime.bottom))
+                publishSafeArea(0, 0, 0, 0)
+            }
+            val overlap = if (edgeToEdge && ime.bottom > bars.bottom) ime.bottom
+                else (ime.bottom - bars.bottom).coerceAtLeast(0)
+            if (keyboardInset != overlap) {
+                keyboardInset = overlap
+                publishKeyboardInset()
+            }
+            WindowInsetsCompat.CONSUMED
+        }
+        web.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            allowFileAccess = false
+            allowContentAccess = false
+            setSupportMultipleWindows(true) // so window.open asks, and is refused, instead of replacing the page
+            setSupportZoom(false)
+            builtInZoomControls = false
+            displayZoomControls = false
+        }
+        // An app, not a browser: no long-press menus or text handles, and no glow when a page is pulled.
+        web.isLongClickable = false
+        web.setOnLongClickListener { true }
+        web.overScrollMode = View.OVER_SCROLL_NEVER
+        web.webViewClient = Client()
+        web.webChromeClient = Chrome()
+        useLightAppearance()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (fullScreenView != null) { web.webChromeClient?.onHideCustomView(); return }
+                web.evaluateJavascript("window.ddBack ? window.ddBack() : false") { handled ->
+                    if (handled != "true") { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
+                }
+            }
+        })
+        network.start()
+        startCore()
+    }
+
+
+    override fun onDestroy() {
+        lanDiscovery.stop()
+        cameraRequest?.deny()
+        cameraRequest = null
+        if (::network.isInitialized) network.stop()
+        if (isFinishing) worker.execute { Ddcore.stop() }
+        worker.shutdown()
+        if (::web.isInitialized) web.destroy()
+        super.onDestroy()
+    }
+
+    // ---- core
+
+    private val host = object : Host {
+        override fun loadKey(account: String): ByteArray = keys.load(account) ?: ByteArray(0)
+        override fun saveKey(account: String, key: ByteArray) = keys.save(account, key)
+        override fun deleteKey(account: String) = keys.delete(account)
+        // Signing out or restarting ends the core; start it again cleanly.
+        override fun restart() { runOnUiThread { if (!isDestroyed) startCore() } }
+    }
+
+    private fun startCore() {
+        val dir = File(noBackupFilesDir, "tailnet")
+        val licenses = File(filesDir, "licenses")
+        worker.execute {
+            val result = runCatching {
+                copyLicenses(licenses)
+                network.publish()
+                Ddcore.start(dir.path, versionName(), licenses.path, apkInstaller.directory.path, deviceName(), "android", deviceModel(), "Android ${Build.VERSION.RELEASE}", host)
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                result.onSuccess { url ->
+                    shellUrl = Uri.parse(url)
+                    listen()
+                    showShell()
+                }.onFailure { showText(getString(R.string.start_core_failed, it.message.orEmpty())) }
+            }
+        }
+    }
+
+    private fun versionName(): String = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull().orEmpty()
+
+    private fun deviceName(): String =
+        Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)?.takeIf { it.isNotBlank() } ?: Build.MODEL
+
+    private fun deviceModel(): String {
+        val maker = Build.MANUFACTURER.replaceFirstChar { it.uppercase() }
+        return if (Build.MODEL.startsWith(maker, ignoreCase = true)) Build.MODEL else "$maker ${Build.MODEL}"
+    }
+
+    /** The core lists and reads the licences as files. */
+    private fun copyLicenses(dir: File) {
+        dir.mkdirs()
+        for (name in assets.list("licenses").orEmpty()) {
+            assets.open("licenses/$name").use { input -> File(dir, name).outputStream().use { input.copyTo(it) } }
+        }
+    }
+
+    private fun shellOrigin(): String? = shellUrl?.let { "${it.scheme}://${it.host}:${it.port}" }
+
+    /** The pages' bridge: messages only from the app's own pages, on the core's loopback origin. */
+    private fun listen() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+        val origin = shellOrigin() ?: return
+        if (listening) WebViewCompat.removeWebMessageListener(web, "ddremote")
+        WebViewCompat.addWebMessageListener(web, "ddremote", setOf(origin)) { _, message, source, isMainFrame, _ ->
+            if (!isMainFrame || source.toString().trimEnd('/') != origin) return@addWebMessageListener
+            val m = runCatching { JSONObject(message.data ?: return@addWebMessageListener) }.getOrNull() ?: return@addWebMessageListener
+            onPageMessage(m)
+        }
+        listening = true
+    }
+
+    private fun showShell() {
+        val url = shellUrl ?: return
+        tunnelPort = 0
+        setRemoteKeyboard(false)
+        setEdgeToEdge(false)
+        showingMessage = false
+        web.loadUrl(url.toString())
+    }
+
+    private fun showText(message: String) {
+        showingMessage = true
+        val html = "<meta name='color-scheme' content='light'><meta name='viewport' content='width=device-width'>" +
+            "<body style='margin:0;padding:24px;font:15px/1.5 system-ui,sans-serif;color:#7C8492;background:transparent;" +
+            "display:grid;place-items:center;text-align:center;height:100vh;box-sizing:border-box'><div>" +
+            Html.escapeHtml(message) + "</div></body>"
+        web.loadDataWithBaseURL(null, html, "text/html", "utf-8", null)
+    }
+
+    private fun isShell(url: Uri?): Boolean =
+        url != null && url.scheme == "http" && url.host == "127.0.0.1" && url.port == shellUrl?.port
+
+    private fun isTunnel(url: Uri): Boolean = url.scheme == "http" && url.host == "127.0.0.1" &&
+        tunnelPort != 0 && url.port == tunnelPort
+
+    private fun isAllowedExternal(url: Uri): Boolean {
+        if (url.scheme != "https") return false
+        val host = url.host?.lowercase().orEmpty()
+        val path = url.path.orEmpty()
+        return host == "dd-remote.ybblab.com" ||
+            (host == "github.com" && (path == "/ybblab/DD-Remote" || path.startsWith("/ybblab/DD-Remote/"))) ||
+            host == "login.tailscale.com" || host.endsWith(".tailscale.com")
+    }
+
+    private inner class Client : WebViewClient() {
+        override fun onPageFinished(view: WebView, url: String) {
+            if (isShell(Uri.parse(url))) {
+                publishKeyboardInset()
+                publishSafeArea(force = true)
+            }
+        }
+
+        override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+            val url = request.url
+            if (request.isForMainFrame) return !isShell(url)
+            return !isTunnel(url)
+        }
+
+        // Everything the pages load comes from the core on this device's loopback.
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            val url = request.url
+            if (isShell(url) || isTunnel(url)) return null
+            return WebResourceResponse("text/plain", "utf-8", 403, "Forbidden", emptyMap(), null)
+        }
+
+        override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+            // A phone that went away: back to the list, which says why.
+            if (request.isForMainFrame && !showingMessage && !isShell(request.url)) showShell()
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            recreate()
+            return true
+        }
+    }
+
+    private val lanDiscovery by lazy {
+        LanDiscovery(this) { ip ->
+            if (!isDestroyed && isShell(Uri.parse(web.url.orEmpty()))) {
+                eval("window.ddLanFound?.(${JSONObject.quote(ip)})")
+            }
+        }
+    }
+    private var cameraRequest: PermissionRequest? = null
+    private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        cameraRequest?.let { request ->
+            if (granted && isShell(request.origin) && isShell(Uri.parse(web.url.orEmpty()))) {
+                request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+            } else request.deny()
+        }
+        cameraRequest = null
+    }
+    private val pickQrImage = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) worker.execute {
+            val image = runCatching {
+                val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { decoder, info, _ ->
+                    val size = info.size
+                    check(size.width.toLong() * size.height <= 40_000_000)
+                    val scale = minOf(1.0, 960.0 / maxOf(size.width, size.height))
+                    decoder.setTargetSize(maxOf(1, (size.width * scale).toInt()), maxOf(1, (size.height * scale).toInt()))
+                }
+                val bytes = ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 92, bytes)
+                bitmap.recycle()
+                Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
+            }.getOrDefault("")
+            runOnUiThread {
+                if (!isDestroyed && isShell(Uri.parse(web.url.orEmpty()))) eval("window.ddLanImage?.('$image')")
+            }
+        }
+    }
+
+    private inner class Chrome : WebChromeClient() {
+        override fun onPermissionRequest(request: PermissionRequest) {
+            if (!isShell(request.origin) || !isShell(Uri.parse(web.url.orEmpty())) ||
+                !request.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) || cameraRequest != null) {
+                request.deny()
+                return
+            }
+            if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE))
+            } else {
+                cameraRequest = request
+                cameraPermission.launch(Manifest.permission.CAMERA)
+            }
+        }
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest) {
+            if (cameraRequest === request) cameraRequest = null
+        }
+
+        override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: android.os.Message?): Boolean = false
+
+        // The page's own full screen.
+        override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            fullScreenView = view
+            (window.decorView as FrameLayout).addView(view, FrameLayout.LayoutParams(-1, -1))
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                hide(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+
+        override fun onHideCustomView() {
+            fullScreenView?.let { (window.decorView as FrameLayout).removeView(it) }
+            fullScreenView = null
+            WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    private fun eval(script: String) = web.evaluateJavascript(script, null)
+
+    private fun publishSafeArea(top: Int = safeArea[0], left: Int = safeArea[1], bottom: Int = safeArea[2], right: Int = safeArea[3],
+                                force: Boolean = false) {
+        val next = intArrayOf(top, left, bottom, right)
+        if (next.any { it < 0 } || (!force && next.contentEquals(safeArea) && publishedEdgeToEdge == edgeToEdge)) return
+        safeArea = next
+        publishedEdgeToEdge = edgeToEdge
+        val d = resources.displayMetrics.density
+        eval("window.ddSafeArea?.({top:${top / d},left:${left / d},bottom:${bottom / d},right:${right / d},edgeToEdge:$edgeToEdge})")
+    }
+
+    private fun setEdgeToEdge(on: Boolean) {
+        if (edgeToEdge == on) return
+        edgeToEdge = on
+        statusBarRevision++
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !on
+            isAppearanceLightNavigationBars = !on
+        }
+        ViewCompat.requestApplyInsets(frame)
+    }
+
+    private fun updateStatusBar(darkIcons: Boolean) {
+        if (!edgeToEdge) return
+        // Apply the icon colour when WebView has the matching background ready to draw.
+        web.postVisualStateCallback(++statusBarRevision, object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) {
+                if (requestId != statusBarRevision || isDestroyed) return
+                WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = darkIcons
+            }
+        })
+    }
+
+    private fun publishKeyboardInset() =
+        eval("window.ddKeyboardInset?.(${keyboardInset / resources.displayMetrics.density})")
+
+    private fun setRemoteKeyboard(enabled: Boolean) {
+        if (remoteKeyboard == enabled) return
+        remoteKeyboard = enabled
+        ViewCompat.requestApplyInsets(frame)
+    }
+
+    // ---- the pages' messages
+
+    private fun onPageMessage(m: JSONObject) {
+        when (m.optString("type")) {
+            "tunnel" -> {
+                val port = m.optInt("port")
+                tunnelPort = port.takeIf { it in 1024..65535 && it != shellUrl?.port } ?: 0
+                if (tunnelPort != 0) eval("window.ddTunnelReady?.($tunnelPort)")
+            }
+            // While a phone is shown the screen stays on, as when holding the phone itself.
+            "screen" -> {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                setEdgeToEdge(m.optBoolean("edgeToEdge"))
+            }
+            "status_bar" -> updateStatusBar(m.optBoolean("darkIcons"))
+            "pair", "plain" -> {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                setRemoteKeyboard(false)
+                setEdgeToEdge(false)
+            }
+            "haptic" -> frame.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+            "remote_keyboard" -> {
+                setRemoteKeyboard(m.optBoolean("active"))
+                val controller = WindowCompat.getInsetsController(window, web)
+                if (m.optBoolean("dismiss")) controller.hide(WindowInsetsCompat.Type.ime())
+                else if (m.optBoolean("show")) controller.show(WindowInsetsCompat.Type.ime())
+            }
+            "phones" -> showShell()
+            "lan_discover" -> lanDiscovery.browse()
+            "lan_qr_file" -> pickQrImage.launch(arrayOf("image/png", "image/jpeg", "image/webp"))
+            "unlock_request" -> unlockWithOwner()
+            "language" -> prefs.edit().putString("language", m.optString("pref", m.optString("lang"))).apply()
+            "open" -> Uri.parse(m.optString("url")).takeIf(::isAllowedExternal)?.let { url ->
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, url)) }
+            }
+            "open_update" -> openUpdate(m.optString("name"), m.optString("version"))
+            "copy" -> m.optString("text").takeIf { it.isNotEmpty() && it.length <= 8192 }?.let {
+                getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("DD-Remote", it))
+            }
+        }
+    }
+
+    private fun openUpdate(name: String, version: String) {
+        if (!stableReleaseVersion.matches(version) || name != "DD-Remote-Controller-$version-android.apk") return
+        val apk = File(apkInstaller.directory, name)
+        val fromShell = shellUrl
+        worker.execute {
+            val verified = apkInstaller.verifies(apk, version)
+            val exists = apk.isFile
+            if (!verified && exists) apk.delete()
+            runOnUiThread {
+                if (isDestroyed || fromShell != shellUrl || !isShell(Uri.parse(web.url.orEmpty()))) return@runOnUiThread
+                val result = when {
+                    !exists -> "open_failed"
+                    !verified -> "invalid_apk"
+                    !hasWindowFocus() -> "ready"
+                    !apkInstaller.canInstall -> if (apkInstaller.requestPermission()) "permission" else "open_failed"
+                    apkInstaller.open(apk) -> "opened"
+                    else -> "open_failed"
+                }
+                eval("window.ddUpdateOpened?.('$result')")
+            }
+        }
+    }
+
+    // ---- the page's lock asks for this device's owner: fingerprint, face or the screen lock
+
+    private fun unlockWithOwner() {
+        val answer = { ok: Boolean -> eval("window.ddUnlockResult && window.ddUnlockResult($ok)") }
+        val info = BiometricPrompt.PromptInfo.Builder()
+            .setTitle(getString(R.string.unlock_title))
+            .setSubtitle(getString(R.string.unlock_subtitle))
+            .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) setAllowedAuthenticators(BIOMETRIC_WEAK or DEVICE_CREDENTIAL)
+                else @Suppress("DEPRECATION") setDeviceCredentialAllowed(true)
+            }
+            .build()
+        val prompt = BiometricPrompt(this, ContextCompat.getMainExecutor(this), object : BiometricPrompt.AuthenticationCallback() {
+            override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = answer(true)
+            override fun onAuthenticationError(code: Int, message: CharSequence) = answer(false)
+        })
+        runCatching { prompt.authenticate(info) }.onFailure { answer(false) }
+    }
+
+    // ---- appearance: DD-Remote has one light appearance. The pages draw themselves; the window matches their
+    // canvas (design/ui.css) and the system bars show dark icons over it.
+
+    private fun useLightAppearance() {
+        val canvas = Color.rgb(0xF5, 0xF6, 0xF8)
+        window.decorView.setBackgroundColor(canvas)
+        if (::web.isInitialized) web.setBackgroundColor(canvas)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
+        }
+    }
+
+}

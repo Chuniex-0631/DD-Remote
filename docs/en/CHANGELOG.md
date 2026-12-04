@@ -1,0 +1,76 @@
+<!-- SPDX-FileCopyrightText: 2026 ybblab -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Changelog
+
+[简体中文](../zh-CN/CHANGELOG.md) · English
+
+All notable changes to DD-Remote are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and versions follow [Semantic Versioning](https://semver.org/).
+
+## [0.1.0] - Unreleased
+
+The first public release of DD-Remote. Install Host on the Android 13+ phone you want to control and
+Controller on the device you use to control it. The iPhone and iPad package requires self-signing.
+
+### Added
+- Over Tailscale the phone lets through only devices signed in as the same user. Other members of a shared
+  tailnet, nodes shared in from another tailnet and tagged nodes are turned away before reaching the app, and the
+  attempt shows in the log and as a security alert.
+- Check for stable GitHub Releases from Settings › About on the Android host and every controller, with localized
+  release notes, download progress and a verified package for the current platform.
+- Controllers for Windows, Linux, Android and iOS beside macOS, all running one core and showing the same pages:
+  the core (Tailscale, phone tunnels, sealed state, the app's own pages) runs as a program next to the desktop
+  windows and is linked in as a library on Android and iOS; each platform adds only a thin window (WebView2,
+  WebKitGTK, Android WebView, WKWebView). Windows Hello, the Android screen lock and Face ID unlock the page's
+  lock; system Back works on Android. Release files for the Windows, Linux and Android controllers.
+- Controllers are named `dd-remote-ctl-<platform>-<name>` on the tailnet, so phones and controllers never mix in
+  the phone list; a Mac controller signed in before takes the new name when it starts.
+- Owner protection on the phone: remote only runs while its notifications can be shown. Turning off DD-Remote's
+  notifications, or its session, security or privacy channel, stops remote at once and logs why; the session
+  notification comes back if swiped away and still shows on a lock screen that hides notification content.
+- A notification and a log entry each time an app on the virtual screen uses the camera, microphone or location,
+  live while the use lasts (with Close app and Stop remote) and then kept as a record of how long it lasted.
+- Security and activity notifications stand on their own, fully expanded and time-stamped, instead of being folded
+  into one bundle.
+- The connection log, the list of paired devices and the Wireless debugging key are encrypted at rest with
+  AES-256-GCM under keys held in Android Keystore (TEE or StrongBox); earlier unencrypted copies are erased.
+- The embedded Tailscale state (node and machine keys, login) is encrypted at rest on the phone (Android
+  Keystore) and on the desktop (macOS Keychain, Windows DPAPI, Linux Secret Service), and so are the desktop's
+  pairing tokens. Earlier clear copies are erased, so the phone and the desktop sign in to Tailscale and pair once
+  more after updating.
+- The embedded Tailscale nodes no longer upload logs to Tailscale's log server.
+- Android host: use the phone's apps from other devices on a separate virtual screen while the phone stays
+  locked; a home screen of its own with search and pages of apps; choose which apps controllers may open.
+- Four ways to get the shell identity the engine needs: wireless debugging, network debugging, Shizuku and Root.
+- A guided setup on the phone, and a home page with the session's running time, connected controllers and
+  their routes.
+- Pairing with a single-use code or QR code; each controller can be removed at any time.
+- Built-in Tailscale on the phone and in the desktop app: sign in once and reach the phone from anywhere,
+  with no Tailscale app and no server of ours.
+- The fastest route by itself: the same Wi-Fi directly, WebRTC point to point, or Tailscale; reconnects by
+  itself when the network changes.
+- macOS controller: a phone list, a window that takes the phone's shape, switching between phones, and clear
+  connecting, retrying and error states.
+- Controller page: multi-touch, trackpad scrolling and pinch, edge swipes, a keyboard line for any input method
+  including Chinese, picture quality presets, screen size and orientation, and live latency, frame rate and
+  bitrate.
+- Portrait keeps the phone's own sizes; landscape switches to common tablet sizes so apps use their large-screen
+  layouts.
+- Virtual desktop wallpapers: four quiet presets (Morning mist, Terracotta, Pine shade, Night reading) that keep
+  text on an even ground, plus up to six of your own pictures, sent from the controller.
+- A one-time note explaining the virtual desktop, with Got it and Don't show again.
+- Network changes restart the WebRTC path in place instead of starting over, and the route shows whether it is
+  the local network or a direct Internet path.
+- Devices are named "Name (Model)" on both ends, such as "Y (MacBook Air)"; the desktop app's home card shows this
+  computer and small phones in each Android device's wallpaper instead of Tailscale host names.
+- Clear all in Task manager closes the panel at once.
+- A sign-in style access password page that names the device being opened; the desktop app's home card offers
+  the Android device to continue with, and its settings open with this computer.
+- The settings card shows one status, such as "Connected · Stable", and the live route; All Android devices moves
+  under it, and the bar's switch button becomes Lock (the access password again, or Touch ID / the login password
+  in the desktop app).
+- The controller draws the virtual desktop itself while the Android device shows it, so it stays sharp at any
+  network quality and uses no video bandwidth; installing, removing or updating an app refreshes the list.
+- The drawn desktop has an Icons or List layout (Settings › Virtual desktop): List files apps A to Z (Chinese names
+  by pinyin initial) in glass rows with an index; Icons shows a "More apps" hint when apps continue below.

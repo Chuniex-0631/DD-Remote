@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="color-scheme" content="light">
+  <title>DD-Remote</title>
+  <link rel="stylesheet" href="/ui.css">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <main class="app">
+    <section id="pair-panel" class="pair" hidden>
+      <img class="mark" src="/logo.svg" alt="">
+      <h1 class="t-large" data-i18n="pairTitle">Pair this device</h1>
+      <p class="t-small" data-i18n="pairHelp">On your Android device, open DD-Remote and tap Add a device. Confirm the verification code, then enter the 6-digit code.</p>
+      <div id="pair-key" class="pair-key" hidden>
+        <div class="pair-key-top">
+          <span class="pair-key-label">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3z"/><path d="m9.5 12 1.8 1.8 3.5-3.6"/></svg>
+            <span data-i18n="pairKeyLabel">Verification code</span>
+          </span>
+          <span id="pair-key-value" class="pair-key-value"></span>
+        </div>
+        <p class="pair-key-hint" data-i18n="pairKeyHint">Confirm this code matches your Android device before entering the pairing code.</p>
+      </div>
+      <div class="pair-row">
+        <input id="pair-code" class="field" inputmode="numeric" autocomplete="one-time-code" maxlength="7" spellcheck="false" aria-label="6-digit pairing code" data-aria="pairCodeAria" data-placeholder="pairCode">
+        <button id="pair" class="btn primary" type="button" data-i18n="pair">Pair</button>
+      </div>
+      <p id="pair-error" class="pair-error" role="alert"></p>
+      <button id="pair-phones" class="btn-text" type="button" hidden data-i18n="otherPhone">Switch Android device</button>
+    </section>
+
+    <section id="lock-panel" class="auth" hidden aria-labelledby="lock-name">
+      <div class="auth-card">
+        <div class="auth-device" aria-hidden="true">
+          <span id="lock-art" class="device-art lg art-cobalt"></span>
+          <span class="auth-badge"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg></span>
+        </div>
+        <h1 id="lock-name" class="auth-name" data-i18n="thisPhoneTitle">This Android device</h1>
+        <p class="auth-sub" data-i18n="lockTitle">Enter the access password</p>
+        <form id="lock-form" class="auth-form" autocomplete="off" onsubmit="return false">
+          <label class="auth-field">
+            <svg class="auth-field-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8" cy="15" r="3.5"/><path d="m10.5 12.5 8-8M16 7l2.5 2.5M14 9l2 2"/></svg>
+            <input id="lock-password" type="password" autocomplete="off" spellcheck="false" aria-label="Access password" data-aria="lockField" data-placeholder="lockField">
+            <button id="lock-toggle" class="field-eye" type="button" aria-label="Show password" aria-pressed="false" data-aria="showPassword">
+              <svg viewBox="0 0 24 24"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.8"/></svg>
+            </button>
+          </label>
+          <p id="lock-error" class="auth-error" role="alert"></p>
+          <button id="unlock" class="btn primary auth-btn" type="button" data-i18n="unlock">Unlock</button>
+        </form>
+        <p class="auth-foot">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3z"/><path d="m9.5 12 1.8 1.8 3.5-3.6"/></svg>
+          <span data-i18n="lockHelp">The password is set on the Android device and can only be changed there.</span>
+        </p>
+      </div>
+      <button id="lock-phones" class="btn-text auth-switch" type="button" hidden data-i18n="otherPhone">Switch Android device</button>
+    </section>
+
+    <section id="workspace" class="workspace" hidden>
+      <div class="session-chrome" aria-hidden="true">
+        <div id="session-edge-top" class="session-edge top"></div>
+        <div id="session-edge-bottom" class="session-edge bottom"></div>
+        <div id="session-wallpaper" class="session-wallpaper wp-cobalt"></div>
+      </div>
+      <div class="stage">
+        <div id="screen" class="screen" tabindex="0" aria-label="Android screen" data-aria="screenReady">
+          <canvas id="video-canvas" hidden></canvas>
+          <div id="local-home" class="local-home wp-cobalt" hidden>
+            <img id="local-home-wall" class="local-home-wall" alt="" hidden>
+            <div class="local-home-head">
+              <span id="local-home-date" class="local-home-date"></span>
+              <span id="local-home-clock" class="local-home-clock"></span>
+              <span id="local-home-device" class="local-home-device"></span>
+            </div>
+            <label class="local-home-search">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+              <input id="local-home-query" type="search" autocomplete="off" spellcheck="false" data-placeholder="homeSearch" aria-label="Search apps" data-aria="homeSearch">
+            </label>
+            <p id="local-home-empty" class="local-home-empty" hidden></p>
+            <div id="local-home-grid" class="local-home-grid" role="list"></div>
+            <div id="local-home-list" class="local-home-list" role="list" hidden></div>
+            <nav id="local-home-index" class="local-home-index" hidden></nav>
+            <button id="local-home-more" class="local-home-more" type="button" hidden>
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6.5 9.5 5.5 5 5.5-5"/></svg>
+              <span data-i18n="homeMore">More apps</span>
+            </button>
+          </div>
+          <textarea id="ime-input" class="ime-input" rows="1" aria-label="Remote screen input" data-aria="screenInput" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+          <div id="edge-l" class="edge-hint left" aria-hidden="true">‹</div>
+          <div id="edge-r" class="edge-hint right" aria-hidden="true">›</div>
+          <div id="link" class="link" role="status" aria-live="polite">
+            <span id="link-spin" class="spinner" aria-hidden="true"></span>
+            <span id="link-icon" class="tile warn link-icon" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5h.01"/></svg></span>
+            <p id="link-title" class="link-title"></p>
+            <p id="link-detail" class="link-detail"></p>
+            <div id="link-actions" class="link-actions" hidden>
+              <button id="link-retry" class="btn primary" type="button" data-i18n="retry">Try again</button>
+              <button id="link-phones" class="btn secondary" type="button" hidden data-i18n="otherPhone">Switch Android device</button>
+            </div>
+            <button id="link-cancel-phones" class="btn-text link-cancel" type="button" hidden data-i18n="otherPhone">Switch Android device</button>
+          </div>
+        </div>
+      </div>
+
+      <span id="ime-preview" class="ime-preview" aria-hidden="true" hidden></span>
+      <footer id="navbar" class="navbar">
+        <div id="nav-left" class="nav-side left">
+          <button id="status-pill" class="nav-pill" type="button" data-tip="connectionTitle">
+            <span id="status-dot" class="status-dot" aria-hidden="true"></span>
+            <span id="nav-rtt" class="nav-rtt"></span>
+          </button>
+          <div class="nav-tools" role="group">
+            <button id="keyboard" class="tool" type="button" data-tip="keyboard" aria-pressed="false">
+              <svg viewBox="0 0 24 24"><rect x="3.5" y="6.5" width="17" height="11" rx="2.2"/><path d="M7.5 10.5h.01M10.5 10.5h.01M13.5 10.5h.01M16.5 10.5h.01M8.5 14h7"/></svg>
+            </button>
+          </div>
+        </div>
+        <div id="nav-main" class="nav-main" role="group">
+          <button id="back" class="tool" type="button" data-tip="back">
+            <svg viewBox="0 0 24 24"><path d="M14.5 6.5 9 12l5.5 5.5"/></svg>
+          </button>
+          <button id="home" class="tool" type="button" data-tip="home">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.5"/></svg>
+          </button>
+          <button id="tasks-btn" class="tool" type="button" data-tip="tasks" aria-expanded="false">
+            <svg viewBox="0 0 24 24"><rect x="4.5" y="7.5" width="10.5" height="10.5" rx="2.2"/><path d="M8.5 4.5h8a2.5 2.5 0 0 1 2.5 2.5v8"/></svg>
+          </button>
+        </div>
+        <div id="nav-right" class="nav-side right">
+          <div class="nav-tools" role="group">
+            <button id="nav-lock" class="tool small" type="button" hidden data-tip="lockScreen">
+              <svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg>
+            </button>
+            <button id="settings-btn" class="tool small" type="button" data-tip="settings" aria-expanded="false">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 3-.7 2.5-2 .9-2.4-.9-2 3.4 1.8 1.8v2.6L2.9 15l2 3.4 2.4-.9 2 .9.7 2.6h4l.7-2.6 2-.9 2.4.9 2-3.4-1.8-1.7v-2.6l1.8-1.8-2-3.4-2.4.9-2-.9L14 3z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+      </footer>
+
+
+      <div id="leak-banner" class="leak-banner" hidden data-i18n="leakWarning">Warning: an app window appeared on the Android device's physical screen.</div>
+      <div id="screen-lock" class="screen-lock" hidden role="dialog" aria-modal="true" aria-labelledby="screen-lock-title">
+        <div class="screen-lock-card">
+          <span class="screen-lock-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg></span>
+          <h2 id="screen-lock-title" class="screen-lock-title" data-i18n="lockedTitle">Locked</h2>
+          <p id="screen-lock-name" class="screen-lock-sub"></p>
+          <button id="screen-unlock" class="btn primary screen-lock-btn" type="button" data-i18n="unlock">Unlock</button>
+          <p id="screen-lock-error" class="screen-lock-error" role="alert"></p>
+        </div>
+      </div>
+      <div id="desk-intro" class="desk-intro" hidden>
+        <div class="desk-intro-card" role="dialog" aria-modal="true" aria-labelledby="desk-intro-title" aria-describedby="desk-intro-points">
+          <button id="desk-intro-close" class="icon-btn desk-intro-x" type="button" data-tip="done"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+          <span class="desk-intro-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4.5" y="4.5" width="6" height="6" rx="1.6"/><rect x="13.5" y="4.5" width="6" height="6" rx="1.6"/><rect x="4.5" y="13.5" width="6" height="6" rx="1.6"/><rect x="13.5" y="13.5" width="6" height="6" rx="1.6"/></svg></span>
+          <h2 id="desk-intro-title" class="desk-intro-title" data-i18n="deskIntroTitle">Your DD-Remote app desktop</h2>
+          <ul id="desk-intro-points" class="desk-intro-points">
+            <li><span class="desk-intro-dot" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></span><span data-i18n="deskIntroApps">Only the apps allowed on the Android device appear here</span></li>
+            <li><span class="desk-intro-dot" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg></span><span data-i18n="deskIntroPrivate">Apps you open run on their own virtual screen while the Android device stays locked</span></li>
+          </ul>
+          <div class="desk-intro-actions">
+            <button id="desk-intro-never" class="btn secondary" type="button" data-i18n="deskIntroNever">Don't show again</button>
+            <button id="desk-intro-ok" class="btn primary" type="button" data-i18n="deskIntroOk">Get started</button>
+          </div>
+        </div>
+      </div>
+      <div id="error" class="message" role="status"></div>
+      <div id="text-error" class="message" role="status"></div>
+
+      <aside id="tasks-sheet" class="sheet task-switcher" hidden aria-labelledby="tasks-title">
+        <header class="sheet-bar">
+          <h2 id="tasks-title" class="t-page" data-i18n="tasks">Task manager</h2>
+          <button id="tasks-close" class="icon-btn" type="button" data-tip="done"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </header>
+        <div id="tasks-list" class="task-track" tabindex="0" aria-labelledby="tasks-title" hidden></div>
+        <p id="tasks-status" class="task-status t-small" role="status"></p>
+        <div class="task-actions" id="task-actions" hidden>
+          <button id="tasks-clear" class="btn secondary" type="button" data-i18n="tasksClear">Clear all</button>
+        </div>
+      </aside>
+
+
+      <aside id="settings" class="sheet readable-ui settings-layout" hidden aria-labelledby="settings-title">
+        <header class="settings-nav">
+          <button id="settings-back" class="btn-text nav-back" type="button" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
+            <span data-i18n="back">Back</span>
+          </button>
+          <button id="settings-close" class="btn-text nav-done" type="button" data-i18n="settingsDone">Done</button>
+          <h2 id="settings-title" class="settings-title" data-i18n="settings" tabindex="-1">Settings</h2>
+        </header>
+
+        <div id="settings-root" class="sheet-body">
+          <section id="sec-connection" class="sgroup tight">
+            <div id="conn-card" class="card conn-card">
+              <button id="open-devices" class="row conn-head" type="button">
+                <span class="phone-row-art"><span id="device-art" class="device-art art-cobalt"></span></span>
+                <span class="text"><span id="device-name" class="t-body">–</span></span>
+                <span id="st-stability" class="status-pill warn"><span class="live-dot"></span><span id="st-stability-text"></span></span>
+                <svg id="open-devices-chev" class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+              </button>
+              <div class="stats">
+                <div class="stat wide"><span class="t-caption" data-i18n="stRoute">Route</span><b id="st-route">–</b></div>
+                <div class="stat"><span class="t-caption" data-i18n="stRtt">Latency</span><b id="st-rtt">–</b></div>
+                <div class="stat"><span class="t-caption" data-i18n="stFps">Frame rate</span><b id="st-fps">–</b></div>
+                <div class="stat"><span class="t-caption" data-i18n="stRate">Bitrate</span><b id="st-rate">–</b></div>
+                <div class="stat"><span class="t-caption" data-i18n="stStream">Picture</span><b id="st-stream">–</b></div>
+              </div>
+              <button id="all-phones-row" class="row conn-all" type="button" hidden>
+                <span class="tile"><svg viewBox="0 0 24 24"><rect x="4.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="13.5" y="4.5" width="6" height="6" rx="1.5"/><rect x="4.5" y="13.5" width="6" height="6" rx="1.5"/><rect x="13.5" y="13.5" width="6" height="6" rx="1.5"/></svg></span>
+                <span class="text"><span class="t-body" data-i18n="allPhones">All Android devices</span></span>
+                <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+              </button>
+            </div>
+            <span id="connection" hidden></span><span id="stream-mode" hidden></span><span id="fps-label" hidden></span>
+          </section>
+
+          <section class="sgroup">
+            <h3 class="g-title" data-i18n="groupExperience">Display &amp; experience</h3>
+            <div class="card setting-stack">
+              <div class="setting-cell">
+                <span class="cell-label" data-i18n="quality">Picture quality</span>
+                <div id="quality" class="seg" role="radiogroup" aria-label="Picture quality" data-aria="quality">
+                  <button type="button" data-v="original" data-i18n="qOriginal">Original</button>
+                  <button type="button" data-v="ultra" data-i18n="qUltra">Ultra</button>
+                  <button type="button" data-v="high" data-i18n="qHigh">High</button>
+                  <button type="button" data-v="smooth" data-i18n="qSmooth">Smooth</button>
+                </div>
+              </div>
+              <button id="open-display" class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13" rx="2.2"/><path d="M8 20h8"/></svg></span>
+                <span class="text"><span class="t-body" data-i18n="resolution">Screen size</span></span>
+                <span id="display-summary" class="value">–</span>
+                <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+              </button>
+              <button id="open-wallpaper" class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.5"/><path d="m20.5 15.5-4.5-4.5-6 6-2.5-2.5-4 4"/></svg></span>
+                <span class="text"><span class="t-body" data-i18n="wallpaper">Virtual wallpaper</span></span>
+                <span id="wallpaper-summary" class="value"></span>
+                <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+              </button>
+            </div>
+          </section>
+
+          <section class="sgroup">
+            <h3 class="g-title" data-i18n="groupGeneral">General</h3>
+            <div class="card">
+              <button id="open-language" class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a14 14 0 0 0 0 18 14 14 0 0 0 0-18M3 12h18"/></svg></span>
+                <span class="text"><span class="t-body" data-i18n="language">Language</span></span>
+                <span id="language-summary" class="value"></span>
+                <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+              </button>
+              <button id="open-advanced" class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24"><path d="M12 3.5 5 6v5.5c0 4.2 2.9 7.7 7 9 4.1-1.3 7-4.8 7-9V6l-7-2.5z"/><path d="m9.2 12 2 2 3.6-3.8"/></svg></span>
+                <span class="text"><span class="t-body" data-i18n="advancedTitle">Advanced</span></span>
+                <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+              </button>
+              <button id="open-about" class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10.5v6M12 7.5h.01"/></svg></span>
+                <span class="text"><span class="t-body" data-i18n="aboutTitle">About</span></span>
+                <span id="about-ver-badge" class="value"></span>
+                <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <!-- Sub-page: All Android devices -->
+        <div id="settings-devices" class="sheet-body" hidden>
+          <section class="sgroup">
+            <h3 class="g-title" data-i18n="allPhones">All Android devices</h3>
+            <div class="card">
+              <div id="device-list" class="rows"></div>
+              <button id="all-phones" class="row" type="button" hidden>
+                <span class="tile"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg></span>
+                <span class="text"><span class="t-body" data-i18n="deviceHome">Back to device list</span></span>
+                <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+              </button>
+            </div>
+            <p id="devices-foot" class="g-foot"></p>
+          </section>
+        </div>
+
+        <!-- Sub-page: Resolution & orientation (portrait: phone sizes; landscape: tablet sizes) -->
+        <div id="settings-display" class="sheet-body" hidden>
+          <section class="sgroup">
+            <h3 class="g-title" data-i18n="orientation">Orientation</h3>
+            <div id="orient" class="seg" role="radiogroup" aria-label="Orientation" data-aria="orientation">
+              <button type="button" data-v="portrait" data-i18n="portrait">Portrait</button>
+              <button type="button" data-v="landscape" data-i18n="landscape">Landscape</button>
+            </div>
+          </section>
+
+          <section class="sgroup">
+            <h3 id="res-title" class="g-title" data-i18n="resPortrait">Portrait sizes</h3>
+            <div class="card">
+              <div id="res-list" class="choices" role="radiogroup" aria-label="Screen size" data-aria="resolution"></div>
+              <div class="row custom-size">
+                <span class="text"><span class="t-body" data-i18n="custom">Custom</span></span>
+                <input id="custom-w" class="field mini" inputmode="numeric" aria-label="Width" data-aria="widthAria" data-placeholder="widthPh" placeholder="W">
+                <span class="x">×</span>
+                <input id="custom-h" class="field mini" inputmode="numeric" aria-label="Height" data-aria="heightAria" data-placeholder="heightPh" placeholder="H">
+                <button id="custom-apply" class="btn-text strong" type="button" data-i18n="apply">Apply</button>
+              </div>
+            </div>
+            <p class="g-foot" id="size-note"></p>
+          </section>
+        </div>
+
+        <!-- Sub-page: Virtual desktop wallpaper -->
+        <div id="settings-wallpaper" class="sheet-body" hidden>
+          <section class="sgroup">
+            <h3 class="g-title" data-i18n="homeLayout">Layout</h3>
+            <div id="home-layout" class="seg" role="radiogroup" aria-label="Layout" data-aria="homeLayout">
+              <button type="button" data-v="grid" data-i18n="homeGrid">Icons</button>
+              <button type="button" data-v="list" data-i18n="homeList">List</button>
+            </div>
+            <p class="g-foot" data-i18n="homeLayoutFoot">List shows every app A to Z, like an app library. Applies to the desktop on this controller.</p>
+          </section>
+
+          <section class="sgroup">
+            <h3 class="g-title" data-i18n="wpTitle">Wallpaper</h3>
+            <div id="wallpaper-grid" class="wp-grid" role="radiogroup" aria-label="Virtual wallpaper" data-aria="wallpaper">
+              <button type="button" class="wp-tile" data-v="cobalt" role="radio" aria-checked="true">
+                <span class="wp-preview wp-cobalt"><span class="wp-clock">18:32</span><span class="wp-pill"></span><span class="wp-check"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span></span>
+                <span class="wp-label" data-i18n="wpCobalt">Cobalt</span>
+              </button>
+              <button type="button" class="wp-tile" data-v="obsidian" role="radio" aria-checked="false">
+                <span class="wp-preview wp-obsidian"><span class="wp-clock">18:32</span><span class="wp-pill"></span><span class="wp-check"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span></span>
+                <span class="wp-label" data-i18n="wpObsidian">Obsidian</span>
+              </button>
+              <button type="button" class="wp-tile" data-v="aurora" role="radio" aria-checked="false">
+                <span class="wp-preview wp-aurora"><span class="wp-clock">18:32</span><span class="wp-pill"></span><span class="wp-check"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span></span>
+                <span class="wp-label" data-i18n="wpAurora">Aurora</span>
+              </button>
+              <button type="button" class="wp-tile" data-v="iris" role="radio" aria-checked="false">
+                <span class="wp-preview wp-iris"><span class="wp-clock">18:32</span><span class="wp-pill"></span><span class="wp-check"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span></span>
+                <span class="wp-label" data-i18n="wpIris">Iris</span>
+              </button>
+              <button type="button" class="wp-tile" data-v="sunset" role="radio" aria-checked="false">
+                <span class="wp-preview wp-sunset"><span class="wp-clock">18:32</span><span class="wp-pill"></span><span class="wp-check"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span></span>
+                <span class="wp-label" data-i18n="wpSunset">Sunset</span>
+              </button>
+              <button type="button" class="wp-tile" data-v="glacier" role="radio" aria-checked="false">
+                <span class="wp-preview wp-glacier"><span class="wp-clock">18:32</span><span class="wp-pill"></span><span class="wp-check"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></span></span>
+                <span class="wp-label" data-i18n="wpGlacier">Glacier</span>
+              </button>
+            </div>
+            <p class="g-foot" data-i18n="wallpaperNote">Shown on the Android device's isolated virtual home screen.</p>
+          </section>
+
+          <section class="sgroup">
+            <h3 class="g-title" data-i18n="wpCustomTitle">My wallpapers</h3>
+            <div id="wallpaper-custom" class="wp-grid" role="radiogroup" aria-label="My wallpapers" data-aria="wpCustomTitle">
+              <button id="wallpaper-add" type="button" class="wp-tile wp-add">
+                <span class="wp-preview wp-add-box"><svg viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></svg></span>
+                <span class="wp-label" data-i18n="wpAdd">Add a picture</span>
+              </button>
+            </div>
+            <button id="wallpaper-remove" class="btn-text wp-remove" type="button" hidden data-i18n="wpRemove">Delete this wallpaper</button>
+            <input id="wallpaper-file" type="file" accept="image/*" hidden>
+            <p id="wallpaper-custom-foot" class="g-foot" data-i18n="wpCustomFoot">Pick a picture from this computer. It is resized and sent only to this Android device.</p>
+          </section>
+        </div>
+
+
+
+        <!-- Sub-page: Language -->
+        <div id="settings-language" class="sheet-body" hidden>
+          <section class="sgroup">
+            <div id="lang-list" class="card choices" role="radiogroup" aria-label="Language" data-aria="language">
+              <button type="button" class="row no-tile" data-v="" role="radio"><span class="text"><span class="t-body" data-i18n="auto">Follow system</span></span><span class="check" aria-hidden="true"></span></button>
+              <button type="button" class="row no-tile" data-v="zh-CN" role="radio"><span class="text"><span class="t-body">简体中文</span></span><span class="check" aria-hidden="true"></span></button>
+              <button type="button" class="row no-tile" data-v="en" role="radio"><span class="text"><span class="t-body">English</span></span><span class="check" aria-hidden="true"></span></button>
+            </div>
+          </section>
+        </div>
+
+        <!-- Sub-page: Advanced (verification code & pairing) -->
+        <div id="settings-advanced" class="sheet-body" hidden>
+          <section id="settings-pin-row" class="sgroup" hidden>
+            <h3 class="g-title" data-i18n="advancedSecurity">Security</h3>
+            <div class="info-panel">
+              <div class="info-item">
+                <span class="info-label" data-i18n="pairKeyLabel">Verification code</span>
+                <span id="settings-pin-value" class="info-value mono">–</span>
+                <span class="info-hint" data-i18n="pinVerifiedNote">Public key verified and pinned</span>
+              </div>
+            </div>
+          </section>
+          <section class="sgroup">
+            <h3 class="g-title" data-i18n="advancedPairing">Pairing</h3>
+            <button id="forget" class="btn danger-soft" type="button" data-i18n="forget">Unpair this Android device</button>
+            <p class="g-foot" data-i18n="forgetFoot">This controller then needs a new pairing code to reach this Android device again.</p>
+          </section>
+        </div>
+
+        <!-- Sub-page: About (aligned with Android AboutScreen.kt) -->
+        <div id="settings-about" class="sheet-body" hidden>
+          <div class="about-hero">
+            <img class="about-logo" src="/logo.svg" alt="">
+            <h3 class="t-page" data-i18n="brand">DD-Remote</h3>
+            <p id="about-version" class="t-small"></p>
+            <p class="t-small muted" data-i18n="aboutTagline">Secure remote access to your Android device</p>
+          </div>
+
+          <section class="sgroup">
+            <div class="card">
+              <button id="open-updates" class="row" type="button" hidden>
+                <span class="tile"><svg viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M4.5 9A8 8 0 0 1 18 6l2 3M19.5 15A8 8 0 0 1 6 18l-2-3"/></svg></span>
+                <span class="text"><span class="t-body" data-i18n="updateCheck">Check for updates</span></span>
+                <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+              </button>
+              <button id="open-website" class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 3a14 14 0 0 0 0 18 14 14 0 0 0 0-18M3 12h18"/></svg></span>
+                <span class="text"><span class="t-body" data-i18n="website">Website</span></span>
+                <span class="value website-address">dd-remote.ybblab.com</span>
+                <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+              </button>
+              <button id="open-shortcuts" class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24"><rect x="3.5" y="6.5" width="17" height="11" rx="2.2"/><path d="M7.5 10.5h.01M10.5 10.5h.01M13.5 10.5h.01M16.5 10.5h.01M8.5 14h7"/></svg></span>
+                <span class="text"><span class="t-body" data-i18n="shortcutsTitle">Controls &amp; shortcuts</span></span>
+                <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+              </button>
+              <button id="open-source" class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></svg></span>
+                <span class="text"><span class="t-body" data-i18n="sourceCode">Source code</span></span>
+                <span class="value">GitHub</span>
+                <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+              </button>
+              <button id="open-privacy" class="row" type="button">
+                <span class="tile"><svg viewBox="0 0 24 24"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3"/></svg></span>
+                <span class="text"><span class="t-body" data-i18n="privacyTitle">Privacy policy</span></span>
+                <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+              </button>
+              <button id="open-licenses" class="row" type="button" hidden>
+                <span class="tile"><svg viewBox="0 0 24 24"><path d="M7 3.5h7l4 4V20a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1z"/><path d="M14 3.5V8h4M9.5 12.5h5M9.5 16h5"/></svg></span>
+                <span class="text"><span class="t-body" data-i18n="licensesTitle">Open-source licenses</span></span>
+                <svg class="chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <!-- Sub-page: Controls & shortcuts -->
+        <div id="settings-shortcuts" class="sheet-body" hidden>
+          <section class="sgroup">
+            <h3 class="g-title" data-i18n="scTouchTitle">Mouse &amp; trackpad</h3>
+            <div class="card">
+              <div class="row no-tile"><span class="text"><span class="t-body" data-i18n="scRightClick">Right-click / Back button</span></span><span class="value" data-i18n="scBack">Back</span></div>
+              <div class="row no-tile"><span class="text"><span class="t-body" data-i18n="scWheel">Scroll wheel / two-finger scroll</span></span><span class="value" data-i18n="scScroll">Scroll</span></div>
+              <div class="row no-tile"><span class="text"><span class="t-body" data-i18n="scPinch">Ctrl + scroll</span></span><span class="value" data-i18n="scZoom">Pinch zoom</span></div>
+            </div>
+          </section>
+          <section class="sgroup">
+            <h3 class="g-title" data-i18n="scKeysTitle">Keyboard shortcuts</h3>
+            <div class="card">
+              <div class="row no-tile"><span class="text"><span class="t-body" data-i18n="scPin">Keep window on top</span></span><span class="kbd">⇧⌘P</span></div>
+              <div class="row no-tile"><span class="text"><span class="t-body" data-i18n="scSwitch">Switch Android device</span></span><span class="kbd">⌘[</span></div>
+              <div class="row no-tile"><span class="text"><span class="t-body" data-i18n="scSettings">Settings</span></span><span class="kbd">⌘,</span></div>
+              <div class="row no-tile"><span class="text"><span class="t-body" data-i18n="scReload">Reload</span></span><span class="kbd">⌘R</span></div>
+              <div class="row no-tile"><span class="text"><span class="t-body" data-i18n="scClipboard">Copy / Paste / Select all</span></span><span class="kbd">⌘C · ⌘V · ⌘A</span></div>
+            </div>
+          </section>
+        </div>
+
+        <!-- Sub-page: Privacy policy -->
+        <div id="settings-privacy" class="sheet-body" hidden>
+          <section class="sgroup">
+            <p class="t-small privacy-intro" data-i18n="privIntro">DD-Remote lets your own devices control your Android device. Here is what stays local, where traffic goes, and who can see it.</p>
+            <div class="info-panel privacy-list">
+              <div class="info-item"><span class="info-value" data-i18n="priv1Title">Account and data collection</span><span class="info-hint" data-i18n="priv1Body">DD-Remote uses your Tailscale account to connect your devices. DD-Remote does not collect your screen, input or personal data.</span></div>
+              <div class="info-item"><span class="info-value" data-i18n="priv2Title">End-to-end encrypted between your devices</span><span class="info-hint" data-i18n="priv2Body">Screen video and input are end-to-end encrypted between the Android device and the paired controller.</span></div>
+              <div class="info-item"><span class="info-value" data-i18n="priv3Title">External network services used</span><span class="info-hint" data-i18n="priv3Body">Tailscale connects your devices and processes their network addresses. Public STUN servers may be used to establish an encrypted direct connection.</span></div>
+              <div class="info-item"><span class="info-value" data-i18n="priv4Title">Stored locally</span><span class="info-hint" data-i18n="priv4Body">Pairing tokens and key pins stay only on your devices and are deleted immediately when removed or signed out.</span></div>
+            </div>
+          </section>
+        </div>
+      </aside>
+    </section>
+  </main>
+</body>
+</html>
