@@ -38,6 +38,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLServerSocket
+import com.ybblab.ddremote.tailnet.TailcatInvitations
 import javax.net.ssl.SSLSocket
 import com.ybblab.ddremote.rtc.RtcLink
 import com.ybblab.ddremote.rtc.RtcTransport
@@ -56,6 +57,7 @@ class RemoteHttpServer(
     private val rtcTransport: RtcTransport,
     private val port: Int = PORT,
     private val bridgeSecret: ByteArray? = null,
+    private val accountless: com.ybblab.ddremote.tailnet.TailnetManager? = null,
     private val onActiveControllersChanged: (List<String>) -> Unit = {},
     private val onControllerConnected: () -> Unit = {},
     idleDisplayReleaseMs: Long = DEFAULT_IDLE_DISPLAY_RELEASE_MS,
@@ -706,13 +708,24 @@ class RemoteHttpServer(
                 val header = ByteArray(BRIDGE_HEADER_BYTES)
                 if (!readFully(raw.inputStream, header)) return
                 if (!MessageDigest.isEqual(header.copyOfRange(0, 32), secret)) return
-                peerAddress = InetAddress.getByAddress(header.copyOfRange(32, 48))
-                viaTailnet = true
+                val peer = header.copyOfRange(32, 48)
+                val pairingFields = if (peer.all { it == 0.toByte() }) {
+                    val metadata = ByteArray(TailcatInvitations.BRIDGE_ID_BYTES + TailcatInvitations.BRIDGE_KEY_BYTES)
+                    if (!readFully(raw.inputStream, metadata)) return
+                    metadata.toString(Charsets.US_ASCII)
+                } else null
                 val tls = sslContext ?: return
                 ssl = (tls.socketFactory.createSocket(raw, null, raw.port, true) as SSLSocket).apply {
                     useClientMode = false
                     enabledProtocols = supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }.toTypedArray()
                 }
+                if (pairingFields != null) {
+                    handleTailcatPairing(ssl, pairingFields.take(TailcatInvitations.BRIDGE_ID_BYTES),
+                        pairingFields.drop(TailcatInvitations.BRIDGE_ID_BYTES))
+                    return
+                }
+                peerAddress = InetAddress.getByAddress(peer)
+                viaTailnet = true
             } else {
                 ssl = raw as SSLSocket
                 peerAddress = raw.inetAddress
@@ -740,6 +753,37 @@ class RemoteHttpServer(
 
     private data class Request(val method: String, val path: String, val headers: Map<String, String>, val body: ByteArray)
     private data class Response(val status: Int, val mime: String, val bytes: ByteArray, val headers: Map<String, String> = emptyMap())
+
+    private fun handleTailcatPairing(socket: SSLSocket, id: String, peer: String) {
+        val manager = accountless ?: return
+        socket.soTimeout = 6_000
+        socket.startHandshake()
+        val request = readRequest(BufferedInputStream(socket.inputStream))
+        if (request.method != "POST" || request.path != "/api/tailcat/pair") return
+        val available = manager.state.value.connection?.takeIf { running && manager.enabled && lock.isSet.value }
+        val response = if (available == null) {
+            json(403, JSONObject().put("error", "invite_unavailable"))
+        } else {
+            val payload = bodyJson(request)
+            val device = payload.optJSONObject("device") ?: JSONObject()
+            val info = PairingRegistry.DeviceInfo(
+                name = device.optString("name"), platform = device.optString("platform"),
+                model = device.optString("model"), os = device.optString("os"), client = device.optString("client"),
+            )
+            val result = manager.invitations.submit(id, peer, payload.optString("nonce"), info,
+                PairingRegistry.Via.of(payload.optString("via")), trust::pairApprovedController)
+            when (result.kind) {
+                TailcatInvitations.ResultKind.WAITING -> json(200, JSONObject().put("state", "waiting"))
+                TailcatInvitations.ResultKind.PAIRED -> {
+                    manager.syncAllowedControllers()
+                    json(200, putPhoneIdentity(JSONObject().put("state", "paired")
+                        .put("token", result.token).put("connection", available)))
+                }
+                TailcatInvitations.ResultKind.UNAVAILABLE -> json(403, JSONObject().put("error", "invite_unavailable"))
+            }
+        }
+        writeResponse(BufferedOutputStream(socket.outputStream), response, keepAlive = false)
+    }
 
     private fun handle(socket: SSLSocket, peerAddress: InetAddress, viaTailnet: Boolean, admission: ConnectionAdmission, lanEntry: LanListener?) {
         socket.use { client ->
@@ -1506,14 +1550,26 @@ class RemoteHttpServer(
                         .put("reason", "key_mismatch").put("triesLeft", 0),
                 )
             }
-            return when (val outcome = trust.redeem(payload.optString("code"), info, PairingRegistry.Via.of(payload.optString("via")))) {
-                is PairingRegistry.Redemption.Paired -> json(
-                    200,
-                    putPhoneIdentity(JSONObject()
+            val controllerKey = payload.optString("accountlessKey")
+            val connection = if (controllerKey.isEmpty()) null else {
+                if (lanEntry == null || !ACCOUNTLESS_KEY.matches(controllerKey)) {
+                    return json(403, JSONObject().put("error", "accountless_requires_lan"))
+                }
+                accountless?.state?.value?.takeIf { it.status == com.ybblab.ddremote.tailnet.TailnetState.Status.RUNNING }
+                    ?.connection
+            }
+            return when (val outcome = trust.redeem(
+                payload.optString("code"), info, PairingRegistry.Via.of(payload.optString("via")),
+                if (connection != null) controllerKey else "",
+            )) {
+                is PairingRegistry.Redemption.Paired -> {
+                    if (connection != null) accountless?.syncAllowedControllers()
+                    json(200, putPhoneIdentity(JSONObject()
                         .put("token", outcome.result.token)
                         .put("deviceId", outcome.result.id)
-                        .put("deviceName", outcome.result.name)),
-                )
+                        .put("deviceName", outcome.result.name)
+                        .put("accountlessConnection", connection)))
+                }
                 is PairingRegistry.Redemption.Refused -> json(
                     403,
                     JSONObject().put("error", "pairing_rejected")
@@ -2267,6 +2323,7 @@ class RemoteHttpServer(
         /** Another controller took over the phone; this one does not reconnect by itself. */
         const val CLOSE_TAKEN_OVER = 4006
         /** Screen access and shared session state must belong to the controller shown to the phone owner. */
+        private val ACCOUNTLESS_KEY = Regex("nodekey:[0-9a-f]{64}")
         private val SESSION_REQUIRED = setOf("/api/frame", "/api/tasks", "/api/launch", "/api/tap", "/api/touch",
             "/api/swipe", "/api/key", "/api/text", "/api/wallpaper")
         private const val HTTP_SESSION_IDLE_MS = 6_000L

@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ybblab.ddremote.LogDigest
 import com.ybblab.ddremote.PairingRegistry
 import com.ybblab.ddremote.R
+import com.ybblab.ddremote.RemoteService
 import com.ybblab.ddremote.RemoteApp
 import com.ybblab.ddremote.tailnet.TailnetState
 import com.ybblab.ddremote.ui.icons.RemoteIcons
@@ -64,14 +65,18 @@ fun SettingsScreen(
     val context = LocalContext.current
     val access by app.accessController.state.collectAsStateWithLifecycle()
     val tailnet by app.tailnet.state.collectAsStateWithLifecycle()
+    val accountless by app.accountless.state.collectAsStateWithLifecycle()
+    val lan by app.lan.state.collectAsStateWithLifecycle()
     val connectionSummary = when {
         tailnet.status == TailnetState.Status.RUNNING -> stringResource(R.string.ui_route_tailnet)
         tailnet.status == TailnetState.Status.NEEDS_LOGIN -> stringResource(R.string.ui_tailnet_needs_login)
         app.tailnet.enabled -> stringResource(R.string.ui_route_tailnet)
-        else -> stringResource(R.string.ui_tailnet_off)
+        app.accountless.enabled -> stringResource(R.string.ui_settings_tailcat_label)
+        lan.enabled -> stringResource(R.string.ui_settings_lan_label)
+        else -> stringResource(R.string.ui_setup_connection_off)
     }
     val connectionDot = when {
-        tailnet.status == TailnetState.Status.RUNNING -> Ink.live
+        tailnet.status == TailnetState.Status.RUNNING || accountless.status == TailnetState.Status.RUNNING -> Ink.live
         tailnet.status == TailnetState.Status.NEEDS_LOGIN -> StatusWarning
         else -> null
     }
@@ -173,11 +178,7 @@ fun LanguageScreen(onBack: () -> Unit) {
 internal fun versionName(app: RemoteApp): String =
     runCatching { app.packageManager.getPackageInfo(app.packageName, 0).versionName }.getOrNull().orEmpty()
 
-/**
- * Private Tailscale connection settings:
- * All remote traffic travels exclusively through the owner's Tailscale tailnet (upgrading automatically
- * to direct LAN WireGuard on the same Wi-Fi), with zero ports exposed on Wi-Fi or the internet.
- */
+/** Local access and the two ways to reach this Android device across networks. */
 @Composable
 fun NetworkScreen(app: RemoteApp, onBack: () -> Unit) {
     val context = LocalContext.current
@@ -200,19 +201,14 @@ fun NetworkScreen(app: RemoteApp, onBack: () -> Unit) {
         Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
             GroupTitle(stringResource(R.string.ui_network_remote_group))
             Card {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.lan_title), style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.SemiBold, color = Ink.primary)
-                        Text(stringResource(R.string.lan_scope), style = MaterialTheme.typography.bodySmall,
-                            color = Ink.secondary)
-                    }
+                ListRow(stringResource(R.string.lan_title), stringResource(R.string.lan_scope),
+                    leading = { IconTile(RemoteIcons.Wifi) }) {
                     RemoteSwitch(lan.enabled, onCheckedChange = app.lan::setEnabled)
                 }
             }
+            GroupTitle(stringResource(R.string.ui_network_cross_group), Modifier.padding(top = 20.dp))
+            TailcatConnectionSetting(app)
+            GroupFooter(stringResource(R.string.ui_settings_tailcat_note))
             Spacer(Modifier.height(12.dp))
             Card {
                 Column(Modifier.animateContentSize()) {
@@ -222,7 +218,7 @@ fun NetworkScreen(app: RemoteApp, onBack: () -> Unit) {
                     ) {
                         IconTile(RemoteIcons.Globe)
                         Column(Modifier.weight(1f).padding(start = 11.dp, end = 8.dp)) {
-                            Text(stringResource(R.string.ui_tailnet_row), style = MaterialTheme.typography.bodyLarge,
+                            Text(stringResource(R.string.ui_setup_tailscale_title), style = MaterialTheme.typography.bodyLarge,
                                 fontWeight = FontWeight.SemiBold, color = Ink.primary)
                             Text(tailnetStatusText(tailnet, app.tailnet.enabled), style = MaterialTheme.typography.bodySmall,
                                 color = Ink.secondary, modifier = Modifier.padding(top = 2.dp))
@@ -282,6 +278,29 @@ fun NetworkScreen(app: RemoteApp, onBack: () -> Unit) {
                 )
             }
             Spacer(Modifier.height(32.dp))
+        }
+    }
+}
+
+@Composable
+internal fun TailcatConnectionSetting(app: RemoteApp) {
+    val accountless by app.accountless.state.collectAsStateWithLifecycle()
+    var enabled by remember { mutableStateOf(app.accountless.enabled) }
+    val status = when {
+        !enabled -> R.string.ui_settings_tailcat_off
+        accountless.status == TailnetState.Status.STARTING -> R.string.accountless_starting
+        accountless.status == TailnetState.Status.ERROR || !app.accountless.available -> R.string.accountless_unavailable
+        accountless.status == TailnetState.Status.RUNNING -> R.string.accountless_ready
+        else -> R.string.accountless_waiting
+    }
+    Card {
+        ListRow(stringResource(R.string.accountless_title), stringResource(status),
+            leading = { IconTile(RemoteIcons.Link) }) {
+            RemoteSwitch(enabled, onCheckedChange = { checked ->
+                enabled = checked
+                app.accountless.enabled = checked
+                if (checked && RemoteService.state == RemoteService.State.RUNNING) app.accountless.start()
+            })
         }
     }
 }

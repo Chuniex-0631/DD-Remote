@@ -56,6 +56,9 @@ Bundled in the controllers
 14. jsQR 1.4.0 (Cosmo Wolfe and contributors, Apache License 2.0), bundled as
     controller/core/shell/qr-decoder.js for on-device invitation scanning: https://github.com/cozmo/jsQR.
 15. The Windows installer and uninstaller use NSIS (zlib/libpng license): LICENSES/NSIS-Zlib.txt.
+16. Tailcat (Tailscale Inc. and contributors, BSD 3-Clause License), linked into the Android host helper
+    and the controller core for accountless connections. The licence text ships in each Go program's
+    THIRD_PARTY_LICENSES.txt.
 
 Trademarks
 

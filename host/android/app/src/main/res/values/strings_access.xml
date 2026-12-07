@@ -2,10 +2,10 @@
 <!-- Strings for the shell-identity setup and the wireless debugging pairing pages. -->
 <resources>
     <string name="access_network_debugging">Network debugging</string>
-    <string name="access_network_desc">DD-Remote finds an ADB port already open on this Android device, such as one opened through adb tcpip or system configuration. Approve the connection on your Android device if prompted.</string>
-    <string name="access_network_hint">Already have an open ADB port? DD-Remote finds it automatically.</string>
+    <string name="access_network_desc">Looks for a local ADB port. If it cannot be found, enter the port manually and approve access on this device if prompted.</string>
+    <string name="access_network_hint">Use an ADB port already open on this device</string>
     <string name="access_root">Root</string>
-    <string name="access_root_desc">DD-Remote uses your root manager (Magisk, KernelSU, APatch) to get the permission it needs. After the Android device restarts, it comes back by itself.</string>
+    <string name="access_root_desc">Grant access through your root manager. If remote access and root authorization are still enabled, the app can try to resume after a restart.</string>
     <string name="access_shizuku">Shizuku</string>
     <string name="access_shizuku_desc">Shizuku gives DD-Remote the permission it needs. Start Shizuku first, then allow DD-Remote in it.</string>
     <string name="access_shizuku_hint">Start Shizuku, then let DD-Remote use it.</string>
@@ -30,7 +30,7 @@
     <string name="error_root">DD-Remote couldn’t get root access. Allow DD-Remote in your root manager’s superuser list, then return here.</string>
     <string name="error_root_shell">DD-Remote received root access but couldn’t switch to the Android shell user. Retry, or choose Wireless debugging.</string>
     <string name="error_shizuku">Shizuku isn\'t running or hasn\'t allowed DD-Remote. Open Shizuku, start it, and allow DD-Remote.</string>
-    <string name="network_adb_after_reboot">After a restart, DD-Remote can reconnect only if the Android device opens an ADB port again.</string>
+    <string name="network_adb_after_reboot">If the ADB port is closed after a restart, reopen it.</string>
     <string name="network_adb_authorization_needed">Android needs to authorize this connection. Continue and tap Allow in the system prompt.</string>
     <string name="network_adb_automatic">Automatic</string>
     <string name="network_adb_checking">Checking for a local ADB connection…</string>

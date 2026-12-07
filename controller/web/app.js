@@ -52,12 +52,15 @@
       linkEngine: 'Android 设备正在恢复远程服务', linkEngineHelp: '等待 Android 设备恢复虚拟屏幕。如果持续无法恢复，请在 Android 设备上检查系统授权。',
       engineUnavailable: 'Android 设备的远程服务暂时没有响应。',
       textFailed: '文字未能输入 Android 设备，请重试。',
+      inputFailed: 'Android 设备未能执行这次操作，请重试。',
+      inputScreenUnavailable: '虚拟屏幕暂时无法操作。请稍等片刻再试。',
+      inputDenied: 'Android 系统拒绝了远程操作。请在被控端检查「DD远程」的系统授权。',
       linkPicture: '已连接 Android 设备，正在恢复画面', linkPictureHelp: '设备仍在线，DD远程 会继续尝试接收画面。',
       linkFailed: '连不上这台 Android 设备', linkFailedWhy: '请确认 Android 设备已联网、首页的远程控制已开启。DD远程 会继续在后台重试。',
       linkAttempt: n => n > 1 ? `第 ${n} 次尝试` : '',
       connectionTitle: '连接', stRoute: '线路', stRtt: '延迟', stFps: '帧率', stRate: '码率', stStream: '画面',
       routeRtc: '直连', routeLocal: '同一 Wi‑Fi', routeDirect: '经 Tailscale · 直连', routeDerp: '经 Tailscale · 中转', routePeerRelay: '经 Tailscale · 中转',
-      routeTunnel: '经 Tailscale', routeWs: '网页连接', routeHttp: '网页连接（兼容模式）', otherPhone: '切换 Android 设备',
+      routeTunnel: '经 Tailscale', routeAccountless: 'Tailcat（免登录）', routeTailcatDirect: '经 Tailcat · 直连', routeTailcatRelay: '经 Tailcat · 中转', routeWs: '网页连接', routeHttp: '网页连接（兼容模式）', otherPhone: '切换 Android 设备',
       settings: '设置', settingsDone: '完成', quality: '画质', resolution: '分辨率与方向',
       resPortrait: '竖屏分辨率', resLandscape: '横屏分辨率（平板规格）',
       tabletHd: '高清', tabletStandard: '标准', tabletClassic: '4:3', tabletLight: '流畅',
@@ -89,7 +92,7 @@
       privIntro: 'DD远程 让你用自己的设备控制自己的 Android 设备。以下是本地保存的内容与数据流向说明。',
       priv1Title: '账号与数据收集', priv1Body: '不在同一网络时，DD远程 通过你的 Tailscale 账号让设备互相找到；同一 Wi‑Fi 下可以不登录。DD远程 不收集你的画面、操作或个人信息。',
       priv2Title: '设备间端到端加密传输', priv2Body: '画面和操作在 Android 设备与已配对的控制端之间端到端加密传输。',
-      priv3Title: '用到的外部网络服务', priv3Body: 'Tailscale 用于让设备互相找到，会处理设备的网络地址。建立直连时，会向公共 STUN 服务器（哔哩哔哩、Cloudflare、Google）查询公网地址，它们看不到画面和操作。',
+      priv3Title: '用到的外部网络服务', priv3Body: '跨网连接使用 Tailscale 服务或公共中继来让设备相互找到，服务会处理网络地址。建立直连时，会向公共 STUN 服务器（哔哩哔哩、Cloudflare、Google）查询公网地址，它们看不到画面和操作。',
       priv4Title: '保存在本地的内容', priv4Body: '配对令牌和已信任的安全校验码只保存在你自己的设备上，取消配对或移除信任后立即清除。',
       controllerDevice: '当前控制端',
     },
@@ -140,12 +143,15 @@
       linkEngine: 'The Android device is restarting its remote service', linkEngineHelp: 'Waiting for the virtual screen. If it stalls, check the system permission on the Android device.',
       engineUnavailable: "The Android device's remote service is not answering right now.",
       textFailed: 'The text could not be entered on the Android device. Try again.',
+      inputFailed: 'The Android device could not complete that action. Try again.',
+      inputScreenUnavailable: 'The virtual screen is temporarily unavailable for input. Try again in a moment.',
+      inputDenied: 'Android blocked remote input. Check the system authorization for DD-Remote on the Android device.',
       linkPicture: 'Android device connected, recovering the picture', linkPictureHelp: 'The device is online. DD-Remote will keep trying to receive the picture.',
       linkFailed: "Can't reach this Android device", linkFailedWhy: 'Check that the Android device is online and Remote is turned on in its Home screen. DD-Remote keeps trying in the background.',
       linkAttempt: n => n > 1 ? `Attempt ${n}` : '',
       connectionTitle: 'Connection', stRoute: 'Route', stRtt: 'Latency', stFps: 'Frame rate', stRate: 'Bitrate', stStream: 'Picture',
       routeRtc: 'Direct', routeLocal: 'Same Wi‑Fi', routeDirect: 'Via Tailscale · direct', routeDerp: 'Via Tailscale · relay', routePeerRelay: 'Via Tailscale · relay',
-      routeTunnel: 'Via Tailscale', routeWs: 'Web connection', routeHttp: 'Web connection (compatibility)', otherPhone: 'Switch Android device',
+      routeTunnel: 'Via Tailscale', routeAccountless: 'Tailcat (no sign-in)', routeTailcatDirect: 'Via Tailcat · direct', routeTailcatRelay: 'Via Tailcat · relay', routeWs: 'Web connection', routeHttp: 'Web connection (compatibility)', otherPhone: 'Switch Android device',
       settings: 'Settings', settingsDone: 'Done', quality: 'Picture quality', resolution: 'Resolution & orientation',
       resPortrait: 'Portrait sizes', resLandscape: 'Landscape sizes (tablet)',
       tabletHd: 'HD', tabletStandard: 'Standard', tabletClassic: '4:3', tabletLight: 'Smooth',
@@ -177,7 +183,7 @@
       privIntro: 'DD-Remote lets your own devices control your Android device. Here is what stays local, where traffic goes, and who can see it.',
       priv1Title: 'Account and data collection', priv1Body: 'On different networks, DD-Remote uses your Tailscale account so your devices can find each other; on the same Wi‑Fi no sign-in is needed. DD-Remote does not collect your screen, input or personal data.',
       priv2Title: 'End-to-end encrypted between your devices', priv2Body: 'Screen video and input are end-to-end encrypted between the Android device and the paired controller.',
-      priv3Title: 'External network services used', priv3Body: 'Tailscale helps your devices find each other and processes their network addresses. To set up a direct connection, public STUN servers (Bilibili, Cloudflare and Google) are asked for public addresses; they never see the screen or input.',
+      priv3Title: 'External network services used', priv3Body: 'Cross-network connections use Tailscale services or a public relay to help devices find each other. These services process network addresses. To set up a direct connection, public STUN servers (Bilibili, Cloudflare and Google) are asked for public addresses; they never see the screen or input.',
       priv4Title: 'Stored locally', priv4Body: 'Pairing tokens and trusted verification codes stay only on your devices and are deleted as soon as you unpair or remove trust.',
       controllerDevice: 'This controller',
     }
@@ -211,7 +217,7 @@
     return resolveLang(langPref) === 'zh-CN' ? `${name}（${model}）` : `${name} (${model})`;
   }
   let words = DICTS[resolveLang(langPref)];
-  let tailnetRoutes = { lan: words.routeLocal, direct: words.routeDirect, derp: words.routeDerp, peerRelay: words.routePeerRelay };
+  let tailnetRoutes = { accountless: words.routeAccountless, lan: words.routeLocal, direct: words.routeDirect, derp: words.routeDerp, peerRelay: words.routePeerRelay };
   let appVersion = '';
 
   const $ = id => document.getElementById(id);
@@ -219,7 +225,7 @@
   function applyI18nDOM() {
     const code = resolveLang(langPref);
     words = DICTS[code];
-    tailnetRoutes = { lan: words.routeLocal, direct: words.routeDirect, derp: words.routeDerp, peerRelay: words.routePeerRelay };
+    tailnetRoutes = { accountless: words.routeAccountless, lan: words.routeLocal, direct: words.routeDirect, derp: words.routeDerp, peerRelay: words.routePeerRelay };
     document.title = words.brand;
     document.documentElement.lang = code;
     document.querySelectorAll('[data-i18n]').forEach(e => { const v = words[e.dataset.i18n]; if (typeof v === 'string') e.textContent = v; });
@@ -416,6 +422,7 @@
   let ws = null, wsAuthed = false, wsOpenedOnce = false, wsConsecutiveFails = 0;
   let mediaWs = null, mediaRetry = 0, mediaConnectTimer = 0, sessionId = '', iceServers = [], sentQuality = '';
   let lastMediaAt = 0;
+  let wsVideoExpectedAt = 0, wsVideoProbeAt = 0;
   let pingTimer = null, statusTimer = null, pollTimer = null, reconnectTimer = null;
   let frameCounter = 0, fpsWindowStart = performance.now(), lastPaintAt = 0;
   let preferH264 = typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function';
@@ -740,6 +747,7 @@
   function picturePresented(transport, mode) {
     hasRenderedFrame = true;
     frameRecoverySince = 0;
+    wsVideoProbeAt = 0;
     if (localHomeLeaving) finishLeavingHome();
     if (streamBadge.textContent !== mode) streamBadge.textContent = mode;
     setVideoTransport(transport);
@@ -763,14 +771,22 @@
     if (!videoTransport) return '–';
     // Both peers use STUN only. Video received on the data channel travels directly over ICE.
     if (videoTransport === 'rtc') return rtc?.path === 'lan' ? words.routeLan : rtc?.path === 'p2p' ? words.routeP2p : words.routeRtc;
-    if (inApp) return tailnetRoutes[devices.find(p => p.ip === currentIp)?.route] || words.routeTunnel;
+    if (inApp) {
+      const phone = devices.find(p => p.ip === currentIp);
+      if (phone?.route === 'accountless') {
+        if (phone.tailcatPath === 'direct') return words.routeTailcatDirect;
+        if (phone.tailcatPath === 'derp') return words.routeTailcatRelay;
+      }
+      return tailnetRoutes[phone?.route] || words.routeTunnel;
+    }
     return videoTransport === 'ws' ? words.routeWs : words.routeHttp;
   }
 
   function connectionStability() {
     if (linkKind !== null || !videoTransport) return null;
-    const tailRoute = inApp ? devices.find(p => p.ip === currentIp)?.route : '';
-    const relayed = videoTransport !== 'rtc' && (tailRoute === 'derp' || tailRoute === 'peerRelay');
+    const phone = inApp ? devices.find(p => p.ip === currentIp) : null;
+    const relayed = videoTransport !== 'rtc' &&
+      (phone?.route === 'derp' || phone?.route === 'peerRelay' || phone?.tailcatPath === 'derp');
     if (videoTransport === 'http') return { cls: 'err', label: words.stabPoor };
     if (rttMs === null) return { cls: 'ok', label: words.stabGood };
     const jitter = rttJitterMs || 0;
@@ -1128,7 +1144,7 @@
     $('error').textContent = '';
     try {
       const res = await (await api('/api/' + path, 'POST', data)).json();
-      if (path === 'text' && res.ok === false) showTextError();
+      if (res.ok === false && inputActions.has(path)) showInputFailure(path, res.error);
       if (typeof res.leakedToDefaultDisplay === 'boolean') {
         leakBanner.hidden = !res.leakedToDefaultDisplay;
       }
@@ -1136,6 +1152,8 @@
       if (e.code === 'engine_unavailable') {
         if (!live()) showEngineRecovery();
         else if (!engineRecovering) $('error').textContent = words.engineUnavailable;
+      } else if (e.status === 409 && inputActions.has(path)) {
+        showInputFailure(path, e.code);
       } else {
         $('error').textContent = e.message === 'unauthorized' ? '' : (e.message || words.operationFailed);
       }
@@ -1150,7 +1168,17 @@
     clearTimeout(noteTimer);
     noteTimer = setTimeout(() => { note.textContent = ''; }, 6500);
   }
-  const showTextError = () => showNote(words.textFailed);
+  const inputActions = new Set(['touch', 'tap', 'swipe', 'scroll', 'key', 'keyev', 'text']);
+
+  function showInputFailure(op, error) {
+    if (error === 'virtual display is not interactive' || error === 'virtual display unavailable') {
+      showNote(words.inputScreenUnavailable);
+    } else if (typeof error === 'string' && error.startsWith('INPUT_INJECTION_DENIED:')) {
+      showNote(words.inputDenied);
+    } else {
+      showNote(op === 'text' ? words.textFailed : words.inputFailed);
+    }
+  }
 
 
   // ---- transport: WebRTC data channels when they come up, the WebSocket otherwise.
@@ -1604,10 +1632,10 @@
       if (typeof msg.leakedToDefaultDisplay === 'boolean') {
         leakBanner.hidden = !msg.leakedToDefaultDisplay;
       }
-      if (msg.type === 'ack' && msg.op === 'text' && msg.error !== 'engine_unavailable') {
-        showTextError();
-      } else if ((msg.type === 'error' || msg.type === 'ack') && msg.error === 'engine_unavailable') {
+      if ((msg.type === 'error' || msg.type === 'ack') && msg.error === 'engine_unavailable') {
         if (!engineRecovering) $('error').textContent = words.engineUnavailable;
+      } else if (msg.type === 'ack' && msg.ok !== true && inputActions.has(msg.op)) {
+        showInputFailure(msg.op, msg.error);
       } else if (msg.type === 'error' && msg.error) {
         $('error').textContent = localizeServerError(msg.error);
       } else if (msg.type === 'status' && msg.ok && $('error').textContent === words.engineUnavailable) {
@@ -1624,6 +1652,7 @@
 
   // Measure control and direct paths separately: old video packets cannot keep a dead control link alive.
   const CONTROL_TIMEOUT_MS = 8500, SIGNAL_TIMEOUT_MS = 15000, CONNECT_TIMEOUT_MS = 9000, HANDOVER_PROBE_MS = 4500;
+  const VIDEO_QUIET_MS = 6000, VIDEO_KEYFRAME_TIMEOUT_MS = 4500;
   let lastControlAt = 0, connectTimer = null, connectingSince = 0;
   let handoverTimer = null, handoverPingAt = 0;
 
@@ -1631,6 +1660,24 @@
     clearTimeout(handoverTimer);
     handoverTimer = null;
     handoverPingAt = 0;
+  }
+
+  function probeWebSocketVideo(now, expectingVideo) {
+    if (!live() || !expectingVideo || rtcVideoCommitted || document.hidden ||
+        mediaWs?.readyState !== WebSocket.OPEN) {
+      wsVideoExpectedAt = wsVideoProbeAt = 0;
+      return;
+    }
+    if (!wsVideoExpectedAt) wsVideoExpectedAt = now;
+    if (now - Math.max(wsVideoExpectedAt, lastPaintAt) < VIDEO_QUIET_MS) return;
+    if (!wsVideoProbeAt) {
+      // A static display may produce no frames until asked to draw one.
+      wsVideoProbeAt = now;
+      requestKeyFrame('ws');
+    } else if (now - wsVideoProbeAt >= VIDEO_KEYFRAME_TIMEOUT_MS) {
+      if (linkKind === null || linkKind === 'opening') setLink('picture');
+      connectVideoSocket();
+    }
   }
 
   function probeLinks() {
@@ -1662,6 +1709,7 @@
       if (now - lastMediaAt > 6500) connectVideoSocket();
       else mediaWs.send('ping');
     }
+    probeWebSocketVideo(now, !engineRecovering && expectingVideo);
     if (lastFps && now - lastPaintAt > 2000) { lastFps = 0; showStats(); }
     if (!engineRecovering && preferH264 && frameRecoverySince && expectingVideo) {
       const waiting = now - frameRecoverySince;
@@ -1777,6 +1825,7 @@
     clearTimeout(mediaConnectTimer);
     const socket = mediaWs;
     mediaWs = null;
+    wsVideoExpectedAt = wsVideoProbeAt = 0;
     socket?.close();
   }
 
@@ -1790,6 +1839,7 @@
     socket.onopen = () => {
       if (mediaWs !== socket || !live()) return;
       lastMediaAt = performance.now();
+      wsVideoExpectedAt = lastMediaAt;
       socket.send(JSON.stringify({ type: 'auth', token, session: sessionId }));
     };
     socket.onmessage = e => {
@@ -2445,9 +2495,14 @@
   try { qualityPreset = localStorage.getItem('dd-remote-quality') || qualityPreset; } catch (_) {}
   function updateQuality() {
     if (!live()) return;
-    const path = devices.find(p => p.ip === currentIp)?.route;
-    const relay = !rtcVideoCommitted && (path === 'derp' || path === 'peerRelay');
-    const text = JSON.stringify({ type: 'quality', preset: qualityPreset, maxFps: relay ? 15 : 60, maxKbps: relay ? 1000 : 0 });
+    const phone = devices.find(p => p.ip === currentIp);
+    const limitTailcat = !rtcVideoCommitted && phone?.route === 'accountless' && phone.tailcatPath !== 'direct';
+    const relay = !rtcVideoCommitted && (phone?.route === 'derp' || phone?.route === 'peerRelay');
+    const text = JSON.stringify({
+      type: 'quality', preset: limitTailcat ? 'smooth' : qualityPreset,
+      maxFps: limitTailcat ? 10 : relay ? 15 : 60,
+      maxKbps: limitTailcat ? 500 : relay ? 1000 : 0,
+    });
     if (text === sentQuality) return;
     sentQuality = text;
     ws.send(text);

@@ -43,6 +43,7 @@ Page → window:
 | `{type: "open", url}` | opens an allowed https address (the project site, the repository, Tailscale sign-in) in the browser |
 | `{type: "open_update", name, version}` | opens the verified local update with the platform’s installer, file manager, or share sheet; reports the result to `window.ddUpdateOpened(result)` |
 | `{type: "copy", text}` | puts text on the clipboard |
+| `{type: "lan_qr_read", source, request, channel}` / `{type: "lan_qr_camera_cancel"}` | on macOS, reads an invitation using the native camera or image picker and returns `window.ddMacPairingQRResult(request, status, invitation)` to the shell |
 
 Window → page: `window.ddOpenSettings()`, `window.ddShowPhones()`, `window.ddUnlockResult(ok)`, and `window.ddBack()` for a system Back button: it closes
 the topmost sheet, then leaves the phone for the list, and returns false at the list itself.

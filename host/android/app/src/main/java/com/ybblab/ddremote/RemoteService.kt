@@ -131,6 +131,7 @@ class RemoteService : Service() {
             return
         }
         if (keepReady) app.tailnet.maintainConnection()
+        app.accountless.maintainConnection()
         val engine = app.bridge.connectedEngine()
         val currentServer = server
         if (engine == null) {
@@ -170,6 +171,7 @@ class RemoteService : Service() {
                         appPolicy = app.appPolicy,
                         rtcTransport = app.rtc,
                         bridgeSecret = app.bridgeSecret,
+                        accountless = app.accountless,
                         onActiveControllersChanged = { names -> mainHandler.post { controllersChanged(names) } },
                         onControllerConnected = {
                             mainHandler.post {
@@ -187,7 +189,12 @@ class RemoteService : Service() {
                         throw error
                     }
                     server = replacement
-                    mainHandler.post { app.lan.attach(replacement) }
+                    mainHandler.post {
+                        if (!destroyed && !intentionalStop) {
+                            app.lan.attach(replacement)
+                            app.accountless.start()
+                        }
+                    }
                     current = replacement
                     startedAtMs = System.currentTimeMillis()
                     app.connectionLog.append(ConnectionLog.Type.SERVICE_START)
@@ -244,6 +251,7 @@ class RemoteService : Service() {
         server?.stopAccepting()
         try {
             if (fromNotification) app.sessions.markDisabledFromNotification()
+            app.accountless.stop()
             if (fromNotification || reason == STOP_REASON_NOTIFICATIONS) app.tailnet.stop()
             recovery?.cancel(false)
             engineScope.cancel()
@@ -351,6 +359,7 @@ class RemoteService : Service() {
     }
 
     override fun onDestroy() {
+        app.accountless.stop()
         releaseStandby()
         if (screenReceiverRegistered) {
             runCatching { unregisterReceiver(screenReceiver) }

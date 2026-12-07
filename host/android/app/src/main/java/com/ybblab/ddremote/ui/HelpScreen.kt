@@ -38,13 +38,15 @@ fun HelpScreen(app: RemoteApp, onBack: () -> Unit, onOpenAccess: () -> Unit, onO
     val access by app.accessController.state.collectAsStateWithLifecycle()
     val snapshot by app.sessions.snapshot.collectAsStateWithLifecycle()
     val tailnet by app.tailnet.state.collectAsStateWithLifecycle()
+    val accountless by app.accountless.state.collectAsStateWithLifecycle()
     val remoteEnabled by app.sessions.enabled.collectAsStateWithLifecycle()
     val starting by app.sessions.starting.collectAsStateWithLifecycle()
     val running = snapshot.state == RemoteService.State.RUNNING
     val online = remember(snapshot.state) {
         runCatching { context.getSystemService(android.net.ConnectivityManager::class.java)?.activeNetwork != null }.getOrDefault(false)
     }
-    val signedIn = tailnet.status == TailnetState.Status.RUNNING
+    val crossNetworkReady = tailnet.status == TailnetState.Status.RUNNING ||
+        accountless.status == TailnetState.Status.RUNNING
 
     SubScreen(stringResource(R.string.ui_help_title), onBack = onBack) { padding ->
         Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -70,8 +72,8 @@ fun HelpScreen(app: RemoteApp, onBack: () -> Unit, onOpenAccess: () -> Unit, onO
                 InsetDivider(48.dp)
                 Check(online, R.string.ui_check_wifi_ok, R.string.ui_check_wifi_bad, R.string.ui_check_wifi_why, null) {}
                 InsetDivider(48.dp)
-                Check(signedIn, R.string.ui_check_tailnet_ok, R.string.ui_check_tailnet_bad, R.string.ui_check_tailnet_why,
-                    R.string.ui_tailnet_sign_in, onOpenNetwork)
+                Check(crossNetworkReady, R.string.ui_check_tailnet_ok, R.string.ui_check_tailnet_bad, R.string.ui_check_tailnet_why,
+                    R.string.ui_group_connection, onOpenNetwork)
             }
 
             GroupTitle(stringResource(R.string.ui_faq), Modifier.padding(top = 24.dp))

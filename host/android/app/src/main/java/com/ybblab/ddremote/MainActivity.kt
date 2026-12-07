@@ -104,8 +104,6 @@ class MainActivity : ComponentActivity() {
                         setupStep = if (inSetup) 1 else null,
                         header = {
                             if (inSetup) StepHeader(
-                                step = 1,
-                                name = stringResource(R.string.ui_step_name_access),
                                 title = stringResource(R.string.ui_access_step_title),
                                 description = stringResource(R.string.ui_access_step_desc),
                             )
@@ -113,7 +111,14 @@ class MainActivity : ComponentActivity() {
                     )
                 }
                 when {
-                    top == "pairing-options" -> PairingOptionsScreen(onBack = pop, onEnterPairingCode = { push("pairing-code") })
+                    top == "pairing-options" -> if (!setupDone && setupPage == 1) {
+                        SetupWirelessScreen(
+                            controller, onBack = pop, onPair = ::pair,
+                            onOpenWirelessDebugging = ::openWirelessDebugging,
+                            onEnterPairingCode = { push("pairing-code") },
+                            onNext = { pop(); setupPage = 2 },
+                        )
+                    } else PairingOptionsScreen(onBack = pop, onEnterPairingCode = { push("pairing-code") })
                     top == "pairing-code" -> PairingCodeScreen(controller, onBack = pop, onOpenWirelessDebugging = ::openPairingSettingsForInAppCode)
                     top == "network-adb" -> NetworkAdbScreen(controller, onBack = pop)
                     top == "apps" -> AppsScreen(app, onBack = pop)
@@ -150,10 +155,10 @@ class MainActivity : ComponentActivity() {
                     !setupDone -> when (setupPage) {
                         0 -> WelcomeScreen(onStart = { setupPage = 1 })
                         1 -> accessPage({ setupPage = 0 }, true)
-                        2 -> TailnetScreen(app, onBack = { setupPage = 1 }, onNext = { setupPage = 3 })
+                        2 -> ConnectionSetupScreen(app, onBack = { setupPage = 1 }, onNext = { setupPage = 3 })
                         3 -> PasswordScreen(app, setup = true, onBack = { setupPage = 2 }, onNext = { setupPage = 4 })
                         4 -> NotificationSetupScreen(onBack = { setupPage = 3 }, onNext = { setupPage = 5 })
-                        else -> ReadyScreen(app, onBack = { setupPage = 4 }, onOpenApps = { push("apps") },
+                        else -> ReadyScreen(onBack = { setupPage = 4 }, onOpenApps = { push("apps") },
                             onDone = {
                                 if (passwordSet) {
                                     finishSetup()

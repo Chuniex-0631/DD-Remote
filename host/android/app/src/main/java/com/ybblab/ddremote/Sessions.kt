@@ -215,15 +215,17 @@ class Sessions(private val app: RemoteApp) {
     /** A single-use pairing code for a DD-Remote client, paired with this phone's short public-key check code. */
     data class Invitation(val code: String, val keyCode: String, val expiresAtMs: Long, val fingerprint: String)
 
-    suspend fun invite(): Invitation? = withContext(Dispatchers.Default) {
+    suspend fun invite(): Invitation? {
+        val pin = withContext(Dispatchers.IO) {
+            runCatching { TlsIdentity.publicKeySha256(app) }.getOrDefault("")
+        }
         if (app.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) {
             app.trust.cancelPairingCode()
-            return@withContext null
+            return null
         }
         val code = app.trust.createPairingCode()
-        val pin = runCatching { TlsIdentity.publicKeySha256(app) }.getOrDefault("")
         val keyCode = if (pin.isEmpty()) "" else TlsIdentity.shortKeyCode(pin)
-        Invitation(code, keyCode, System.currentTimeMillis() + PairingRegistry.CODE_LIFETIME_MS, pin)
+        return Invitation(code, keyCode, System.currentTimeMillis() + PairingRegistry.CODE_LIFETIME_MS, pin)
     }
 
     /** Formatted SHA-256 of this phone's TLS public key (SPKI), matching what desktop controllers pin. */

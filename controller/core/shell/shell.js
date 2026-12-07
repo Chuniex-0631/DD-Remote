@@ -14,15 +14,54 @@
       addDevice: '添加设备',
       emptyTitle: '还没有设备', emptyBody: '在 Android 设备上安装 DD远程 并开启远程控制，然后在这里添加。',
       devicesSummary: (online, total) => online === total ? `${total} 台设备在线` : `${online} 台在线，共 ${total} 台`,
-      addLeadTitle: '选择连接方式', addLeadBody: '任选一种，添加后会出现在「我的设备」中。',
-      lanTitle: '局域网连接', lanSummary: '两台设备连同一个 Wi‑Fi。在 Android 设备上开启「局域网连接」并打开「添加设备」，扫描显示的二维码。', lanNoLogin: '免登录',
-      lanNote: '只在同一 Wi‑Fi 下可用。任意一台设备离开这个网络、网络环境变化后，就无法连接。',
-      lanScan: '扫描二维码', lanImage: '从图片识别',
-      lanScanning: '请将 Android 设备上的配对二维码对准摄像头。',
-      lanCameraOff: '无法使用摄像头。可以选择二维码图片。',
-      lanQrInvalid: '图片里没有可读取的配对二维码。',
+      pairNearbyTitle: '局域网连接', pairNearbyHint: '两台设备连接同一 Wi‑Fi',
+      pairCrossGroup: '跨网连接', pairCatTitle: 'Tailcat（免登录）', pairAccountTitle: 'Tailscale 账号',
+      pairCatHint: '通过邀请码跨网配对，无需账号',
+      pairChoiceFoot: '在 Android 设备上打开 DD远程 › 添加设备，选择相同的连接方式。',
+      pairSignedInBadge: '已登录',
+      pairMethodTabs: '配对方式',
+      pairCatPaste: '粘贴邀请码',
+      pairCatInvite: 'Tailcat 邀请码', pairCatPasteHint: '粘贴 Android 设备上生成的完整邀请码。',
+      pairCatCodeInvalid: '请粘贴完整的长邀请码。',
+      pairCatConnectingTitle: '正在连接', pairCatConnecting: '正在联系 Android 设备…',
+      pairCatWaitingTitle: '确认配对', pairCatVerifyCode: '配对校验码',
+      pairCatWaiting: '在 Android 设备上核对校验码，再允许配对。',
+      pairCatWaitBadge: '等待 Android 设备确认',
+      pairCatRetry: '返回重试',
+      pairCatFailedTitle: '未完成配对',
+      pairCatInvalid: '邀请码无效、已失效或已取消。请在 Android 设备上生成新邀请。',
+      pairCatMismatch: '设备身份校验失败，请确认邀请码来自你要连接的 Android 设备。',
+      pairCatFailed: '暂时无法完成配对，请重试。',
+      pairAccountReady: '在 Android 设备上开启远程控制并登录同一 Tailscale 账号，设备会自动出现在「我的设备」。',
+      pairAccountHint: '两端登录同一账号自动发现设备',
+      pairAccountSetupTitle: '登录 Tailscale 账号',
+      pairAccountSignedTitle: '已连接 Tailscale',
+      pairAccountDone: '返回我的设备',
+      pairScanHelp: '扫描或选取 Android 设备上的配对二维码',
+      pairScanFootLan: '请确保两台设备连接同一 Wi‑Fi，且 Android 设备已开启局域网连接。',
+      pairScanFootCat: '扫码后请在 Android 设备上核对校验码并允许配对。',
+      lanScan: '扫描二维码',
+      lanCamera: '打开摄像头', lanImage: '从图片识别',
+      lanCameraOpening: '正在打开摄像头…',
+      lanImageReading: '正在读取二维码图片…',
+      lanCameraDenied: '请在 macOS「系统设置」的「隐私与安全性 → 摄像头」中允许「DD远程」访问。',
+      lanCameraOff: '无法使用摄像头。也可以选择二维码图片。',
+      lanQrInvalid: '没有识别到配对二维码，请重试。',
       lanPairing: '正在核验 Android 设备并配对…',
-      lanPairFailed: '配对失败。请确认两端在同一 Wi‑Fi，并扫描 Android 设备上最新的配对二维码。',
+      lanPairFailed: '配对失败。请确认两端连着同一 Wi‑Fi，并扫描 Android 设备上最新的配对二维码。',
+      accountlessTitle: 'Tailcat（免登录）',
+      accountlessRelayHint: '请确认被控端仍开启 Tailcat，而且两端能访问公共中继。',
+      pairCodeEntry: '输入配对码',
+      pairCode: '6 位配对码', pairCodeHint: '输入 Android 设备上显示的 6 位数字', pairSubmit: '配对',
+      pairVerifyTitle: '核对设备', pairVerifyLabel: '安全校验码', pairChecking: '正在读取设备校验码…',
+      pairVerifyHelp: '核对这组安全校验码是否和 Android 设备屏幕上显示的一致。',
+      pairCodesMatch: '一致，配对', pairCodesDiffer: '返回重选',
+      pairPhone: '选择 Android 设备', pairFinding: '正在查找附近的 Android 设备…',
+      pairNoPhones: '没有找到设备。请确认两端在同一 Wi‑Fi，且 Android 设备已开启局域网连接。',
+      pairRetrySearch: '重新查找',
+      pairKeyMismatch: '设备的校验码已变化，请返回重新核对。',
+      pairPhoneMissing: '暂时找不到所选设备，请检查 Wi‑Fi 和 Android 设备的局域网连接。',
+      pairCodeFailed: '配对失败。请确认 Android 设备屏幕上的配对码仍然有效。',
       tailStarting: '正在连接', tailStartingDetail: '正在连接 Tailscale…',
       tailStartingHint: seconds => `已等待 ${seconds} 秒。请确认这台设备可以访问互联网。`,
       settings: '设置', back: '返回', close: '关闭', done: '完成', copy: '复制', copied: '已复制', copyFailed: '复制失败',
@@ -52,20 +91,18 @@
       aboutVersion: v => v ? `版本 ${v}` : '',
       aboutThisDevice: '当前控制端', aboutDeviceName: '名称', aboutDeviceModel: '型号', aboutDeviceOs: '系统',
       website: '官方网站', sourceCode: '开源代码', privacyTitle: '隐私政策', licensesTitle: '开源许可',
-      tailTitle: '跨网络连接', tailSummary: '两台设备不在同一网络时也能连接。', tailNote: '两台设备保持登录同一个 Tailscale 账号，就能随时随地远程操作。',
       tailSignedOut: '未登录', tailWaiting: '等待授权', tailFailed: '连接失败',
       tailApproval: '等待设备审批',
       tailApprovalDetail: '请让 Tailscale 网络管理员审批这台控制端。审批通过后，设备列表会自动更新。',
-      tailSetup: '在 Android 设备上登录同一个 Tailscale 账号并开启远程控制。设备上线后会显示在「我的设备」中。',
-      signinOpen: '登录 Tailscale', signinCopy: '复制登录链接',
-      signinWait: '正在等待浏览器完成授权。完成后回到 DD远程。',
+      tailSetup: '两端登录同一个 Tailscale 账号，并在 Android 上开启远程控制。',
+      signinOpen: '登录 Tailscale',
+      signinWait: '在浏览器完成授权后，回到「DD远程」。',
       connect: '连接',
       phonesTitle: '我的设备', discoveredTitle: '新发现的 Android 设备',
       newlyFound: '新发现', lastOnline: '上次在线', lastSignedIn: '上次已登录',
       refreshDevices: '刷新设备', pullToRefresh: '松手刷新', refreshingDevices: '正在刷新…',
       refreshedDevices: '已更新', refreshDevicesFailed: '暂无法刷新', refreshSyncTimeout: '同步超时，请重试',
-      addGetAndroid: '下载 Android 端', addCopySite: '复制下载链接',
-      online: '在线', routes: { lan: '同一 Wi‑Fi', direct: '经 Tailscale · 直连', derp: '经 Tailscale · 中转', peerRelay: '经 Tailscale · 中转' },
+      online: '在线', routes: { accountless: 'Tailcat（免登录）', lan: '同一 Wi‑Fi', direct: '经 Tailscale · 直连', derp: '经 Tailscale · 中转', peerRelay: '经 Tailscale · 中转' },
       offline: '离线', offlineHint: '未开启远程控制或已离线', last: '上次使用',
       errorTitle: 'Tailscale 无法启动', signOut: '退出登录',
       signOutAsk: '退出 Tailscale 登录？这台设备会清除本地身份、已信任的安全校验码和配对令牌，之后可换账号重新登录。',
@@ -89,7 +126,7 @@
       pinFirstCancel: '取消并返回', pinFirstTrust: '已核对一致，信任并连接',
       secPostureTitle: '客户端安全保护',
       secTransportLabel: '传输通道', secTransportVal: '局域网和 Tailscale 加密连接',
-      secTransportHint: '局域网连接由 Android 设备的机主打开。不在同一网络时，经 Tailscale 找到对方，并优先尝试加密直连。',
+      secTransportHint: '配对后优先使用可达的局域网。跨网可使用已通过邀请配对的 Tailcat，或在两端登录同一个 Tailscale 账号。',
       secPinLabel: '身份校验', secPinVal: '每台 Android 设备单独核对安全校验码',
       secPinHint: '第一次连接前要核对安全校验码，配对时与它绑定；之后如果它意外变化，DD远程 会立即拦截并提醒你重新核对。',
       secStorageLabel: '本地凭据', secStorageVal: '加密保存在这台设备上',
@@ -104,9 +141,9 @@
       scReload: '刷新页面', scClipboard: '复制 / 粘贴 / 全选（映射到 Android 设备）',
       scFoot: '控制 Android 设备时，点击左下角的延迟胶囊可直接打开连接状态与线路详情。',
       privIntro: 'DD远程 让你用自己的设备控制自己的 Android 设备。以下是本地保存的内容与数据流向说明。',
-      priv1Title: '账号与数据收集', priv1Body: '不在同一网络时，DD远程 通过你的 Tailscale 账号让设备互相找到；同一 Wi‑Fi 下可以不登录。DD远程 不收集你的画面、操作或个人信息。',
+      priv1Title: '账号与数据收集', priv1Body: '局域网和 Tailcat 免登录方式无需账号。使用 Tailscale 账号时，两端登录同一账号。「DD远程」不收集你的画面、操作或个人信息。',
       priv2Title: '设备间端到端加密传输', priv2Body: '画面和操作在 Android 设备与已配对的控制端之间端到端加密传输。',
-      priv3Title: '用到的外部网络服务', priv3Body: 'Tailscale 用于让设备互相找到，会处理设备的网络地址。建立直连时，会向公共 STUN 服务器（哔哩哔哩、Cloudflare、Google）查询公网地址，它们看不到画面和操作。应用会从 GitHub 读取发行信息和下载更新包。你可以在「关于」关闭自动检查。',
+      priv3Title: '用到的外部网络服务', priv3Body: '跨网连接使用 Tailscale 服务或公共中继来让设备相互找到，服务会处理网络地址。建立直连时，会向公共 STUN 服务器（哔哩哔哩、Cloudflare、Google）查询公网地址，它们看不到画面和操作。应用会从 GitHub 读取发行信息和下载更新包。你可以在「关于」关闭自动检查。',
       priv4Title: '保存在这台设备上的内容', priv4Body: 'Tailscale 登录状态、已信任的安全校验码和配对令牌加密保存在这台设备上；移除信任或退出 Tailscale 登录后立即删除。',
       licensesEmpty: '开源许可证文件随应用一起附带。',
       licensesFoot: 'DD远程 以 Apache-2.0 许可证开源发布。',
@@ -117,15 +154,54 @@
       addDevice: 'Add device',
       emptyTitle: 'No devices yet', emptyBody: 'Install DD-Remote on your Android device and turn on Remote, then add it here.',
       devicesSummary: (online, total) => online === total ? `${total} ${total === 1 ? 'device' : 'devices'} online` : `${online} of ${total} online`,
-      addLeadTitle: 'Choose how to connect', addLeadBody: 'Either way works. Once added, the device shows up in My devices.',
-      lanTitle: 'Local network', lanSummary: 'Both devices on the same Wi-Fi. On the Android device, turn on Local network and open Add device, then scan the QR code it shows.', lanNoLogin: 'No sign-in',
-      lanNote: 'Works only on the same Wi-Fi. Once either device leaves that network, it can no longer connect.',
-      lanScan: 'Scan QR code', lanImage: 'From image',
-      lanScanning: 'Point the camera at the pairing QR code on your Android device.',
-      lanCameraOff: 'Camera unavailable. You can choose a QR image.',
-      lanQrInvalid: 'No readable pairing QR code was found in the image.',
-      lanPairing: 'Verifying the Android device and pairing…',
-      lanPairFailed: 'Pairing failed. Check that both devices are on the same Wi-Fi and scan the latest code on the Android device.',
+      pairNearbyTitle: 'Local network', pairNearbyHint: 'Both devices are on the same Wi-Fi',
+      pairCrossGroup: 'Across networks', pairCatTitle: 'Tailcat (no sign-in)', pairAccountTitle: 'Tailscale account',
+      pairCatHint: 'Pair across networks with an invitation',
+      pairChoiceFoot: 'Open DD-Remote › Add a device on your Android device and choose the same method.',
+      pairSignedInBadge: 'Signed in',
+      pairMethodTabs: 'Pairing method',
+      pairCatPaste: 'Paste invitation',
+      pairCatInvite: 'Tailcat invitation', pairCatPasteHint: 'Paste the full invitation from the Android device.',
+      pairCatCodeInvalid: 'Paste the full invitation code.',
+      pairCatConnectingTitle: 'Connecting', pairCatConnecting: 'Contacting the Android device…',
+      pairCatWaitingTitle: 'Confirm pairing', pairCatVerifyCode: 'Verification code',
+      pairCatWaiting: 'Check that the codes match, then tap Codes match, allow pairing on Android.',
+      pairCatWaitBadge: 'Waiting for Android approval',
+      pairCatRetry: 'Try again',
+      pairCatFailedTitle: 'Pairing incomplete',
+      pairCatInvalid: 'The invitation is invalid, expired or canceled. Create a new one on Android.',
+      pairCatMismatch: 'Device verification failed. Check that the invitation came from the intended Android device.',
+      pairCatFailed: 'Pairing could not be completed. Try again.',
+      pairAccountReady: 'On Android, turn on remote control and sign in to the same Tailscale account. The device will appear in My devices.',
+      pairAccountHint: 'Sign in to the same account on both devices',
+      pairAccountSetupTitle: 'Sign in to Tailscale',
+      pairAccountSignedTitle: 'Connected to Tailscale',
+      pairAccountDone: 'Back to My devices',
+      pairScanHelp: 'Scan or choose the pairing QR code on Android',
+      pairScanFootLan: 'Make sure both devices are on the same Wi-Fi with Local network enabled on Android.',
+      pairScanFootCat: 'After scanning, confirm the verification code on your Android device.',
+      lanScan: 'Scan QR code',
+      lanCamera: 'Open camera', lanImage: 'Choose a QR image',
+      lanCameraOpening: 'Opening camera…',
+      lanImageReading: 'Reading QR code image…',
+      lanCameraDenied: 'Allow DD-Remote in macOS System Settings under Privacy & Security → Camera.',
+      lanCameraOff: 'The camera is unavailable. You can also choose a QR image.',
+      lanQrInvalid: 'Could not read a pairing QR code. Try again.',
+      lanPairing: 'Verifying and pairing with the Android device…',
+      lanPairFailed: 'Pairing failed. Check that both devices are on the same Wi-Fi and scan the latest QR code on Android.',
+      accountlessTitle: 'Tailcat (no sign-in)',
+      accountlessRelayHint: 'Check that Tailcat is enabled on the Android device and both devices can reach the public relay.',
+      pairCodeEntry: 'Enter pairing code',
+      pairCode: '6-digit pairing code', pairCodeHint: 'Enter the 6 digits shown on Android', pairSubmit: 'Pair',
+      pairVerifyTitle: 'Verify device', pairVerifyLabel: 'Verification code', pairChecking: 'Reading the device verification code…',
+      pairVerifyHelp: 'Check that this verification code matches the one shown on Android.',
+      pairCodesMatch: 'Codes match, pair', pairCodesDiffer: 'Go back',
+      pairPhone: 'Choose Android device', pairFinding: 'Looking for nearby Android devices…',
+      pairNoPhones: 'No devices found. Check that both are on the same Wi-Fi and local access is on in Android.',
+      pairRetrySearch: 'Search again',
+      pairKeyMismatch: 'The device verification code changed. Go back and check it again.',
+      pairPhoneMissing: 'The selected device is unavailable. Check Wi-Fi and local access on Android.',
+      pairCodeFailed: 'Pairing failed. Check that the code on Android is still valid.',
       tailStarting: 'Connecting', tailStartingDetail: 'Connecting to Tailscale…',
       tailStartingHint: seconds => `Waiting for ${seconds}s. Check this device’s internet connection.`,
       settings: 'Settings', back: 'Back', close: 'Close', done: 'Done', copy: 'Copy', copied: 'Copied', copyFailed: 'Copy failed',
@@ -155,20 +231,18 @@
       aboutVersion: v => v ? `Version ${v}` : '',
       aboutThisDevice: 'This controller', aboutDeviceName: 'Name', aboutDeviceModel: 'Model', aboutDeviceOs: 'System',
       website: 'Website', sourceCode: 'Source code', privacyTitle: 'Privacy policy', licensesTitle: 'Open-source licenses',
-      tailTitle: 'Across networks', tailSummary: 'Connects even when the two devices are on different networks.', tailNote: 'Keep both devices signed in to the same Tailscale account to use it remotely from anywhere.',
       tailSignedOut: 'Not signed in', tailWaiting: 'Waiting for authorization', tailFailed: 'Connection failed',
       tailApproval: 'Device approval pending',
       tailApprovalDetail: 'Ask your Tailscale network administrator to approve this controller. The device list updates automatically after approval.',
-      tailSetup: 'On your Android device, sign in with the same Tailscale account and turn on remote control. Once online, it appears in My devices.',
-      signinOpen: 'Sign in to Tailscale', signinCopy: 'Copy sign-in link',
+      tailSetup: 'Sign in to the same Tailscale account on both devices and turn on remote control on Android.',
+      signinOpen: 'Sign in to Tailscale',
       signinWait: 'Waiting for authorization in your browser. Return to DD-Remote when it finishes.',
       connect: 'Connect',
       phonesTitle: 'My devices', discoveredTitle: 'Discovered Android devices',
       newlyFound: 'Newly found', lastOnline: 'Previously online', lastSignedIn: 'Previously signed in',
       refreshDevices: 'Refresh devices', pullToRefresh: 'Release to refresh', refreshingDevices: 'Refreshing…',
       refreshedDevices: 'Updated', refreshDevicesFailed: 'Could not refresh', refreshSyncTimeout: 'Sync timed out. Try again.',
-      addGetAndroid: 'Download Android app', addCopySite: 'Copy download link',
-      online: 'Online', routes: { lan: 'Same Wi‑Fi', direct: 'Via Tailscale · direct', derp: 'Via Tailscale · relay', peerRelay: 'Via Tailscale · relay' },
+      online: 'Online', routes: { accountless: 'Tailcat (no sign-in)', lan: 'Same Wi‑Fi', direct: 'Via Tailscale · direct', derp: 'Via Tailscale · relay', peerRelay: 'Via Tailscale · relay' },
       offline: 'Offline', offlineHint: 'Remote is off or device is offline', last: 'Last used',
       errorTitle: 'Tailscale could not start', signOut: 'Sign out',
       signOutAsk: 'Sign out of Tailscale? This device clears its local identity, trusted verification codes and pairing tokens so you can sign in with another account.',
@@ -192,7 +266,7 @@
       pinFirstCancel: 'Cancel and go back', pinFirstTrust: 'I verified it — trust and connect',
       secPostureTitle: 'Client security',
       secTransportLabel: 'Transport', secTransportVal: 'Encrypted local and Tailscale connections',
-      secTransportHint: 'Local network is turned on by the Android device owner. On different networks, DD-Remote finds the device through Tailscale and tries an encrypted direct connection first.',
+      secTransportHint: 'A reachable local network takes priority. Away from it, use Tailcat after pairing with an invitation, or sign in with the same Tailscale account on both devices.',
       secPinLabel: 'Identity check', secPinVal: 'A verification code for each Android device',
       secPinHint: 'You check the verification code before the first connection, and pairing is bound to it. If it changes unexpectedly, DD-Remote blocks the connection before sending any data and asks you to check again.',
       secStorageLabel: 'Local credentials', secStorageVal: 'Encrypted on this device',
@@ -207,9 +281,9 @@
       scReload: 'Reload', scClipboard: 'Copy / Paste / Select all (on Android device)',
       scFoot: 'While controlling an Android device, click the latency pill at the bottom-left to jump straight to connection diagnostics.',
       privIntro: 'DD-Remote lets your own devices control your Android device. Here is what stays local, where traffic goes, and who can see it.',
-      priv1Title: 'Account and data collection', priv1Body: 'On different networks, DD-Remote uses your Tailscale account so your devices can find each other; on the same Wi‑Fi no sign-in is needed. DD-Remote does not collect your screen, input or personal data.',
+      priv1Title: 'Account and data collection', priv1Body: 'Local network and Tailcat work without an account. The Tailscale method uses the same account on both devices. DD-Remote does not collect your screen, input or personal data.',
       priv2Title: 'End-to-end encrypted between your devices', priv2Body: 'Screen video and input are end-to-end encrypted between the Android device and the paired controller.',
-      priv3Title: 'External network services used', priv3Body: 'Tailscale helps your devices find each other and processes their network addresses. To set up a direct connection, public STUN servers (Bilibili, Cloudflare and Google) are asked for public addresses; they never see the screen or input. GitHub serves release information and update packages. You can turn off automatic checks in About.',
+      priv3Title: 'External network services used', priv3Body: 'Cross-network connections use Tailscale services or a public relay to help devices find each other. These services process network addresses. To set up a direct connection, public STUN servers (Bilibili, Cloudflare and Google) are asked for public addresses; they never see the screen or input. GitHub serves release information and update packages. You can turn off automatic checks in About.',
       priv4Title: 'Stored on this device', priv4Body: 'Tailscale sign-in state, trusted verification codes and pairing tokens are encrypted on this device and deleted as soon as you remove trust or sign out of Tailscale.',
       licensesEmpty: 'Open-source license notices are bundled with the app.',
       licensesFoot: 'DD-Remote is open source under the Apache-2.0 license.',
@@ -282,6 +356,7 @@
     document.querySelectorAll('[data-t]').forEach(e => { const v = T[e.dataset.t]; if (typeof v === 'string') e.textContent = v; });
     document.querySelectorAll('[data-t-aria]').forEach(e => { const v = T[e.dataset.tAria]; if (typeof v === 'string') e.setAttribute('aria-label', v); });
     document.querySelectorAll('[data-t-title]').forEach(e => { const v = T[e.dataset.tTitle]; if (typeof v === 'string') e.setAttribute('title', v); });
+    document.querySelectorAll('[data-t-placeholder]').forEach(e => { const v = T[e.dataset.tPlaceholder]; if (typeof v === 'string') e.placeholder = v; });
     const av = $('about-version');
     if (av) {
       av.textContent = T.aboutVersion(appVersion);
@@ -296,6 +371,7 @@
     renderPins();
     renderUpdates();
     if (pendingMismatch) renderPinAlert();
+    if (lanCodePane()) renderPairingPhones();
   }
 
   function postToFrame(msg) {
@@ -333,7 +409,8 @@
     const waiting = canSignIn && loginURLInUse === state.url;
     const running = phase === 'running';
     const failed = phase === 'error';
-    let status, detail;
+    const pending = phase === 'starting' || phase === 'needs_approval' || waiting;
+    let status, detail, heading;
     if (phase === 'starting') {
       if (!startingTick) {
         startingSince = Date.now();
@@ -342,6 +419,7 @@
       const seconds = Math.floor((Date.now() - startingSince) / 1000);
       status = iosHome && savedHome.signedIn ? T.lastSignedIn : T.tailStarting;
       detail = seconds >= 10 ? T.tailStartingHint(seconds) : T.tailStartingDetail;
+      heading = T.tailStarting;
     } else {
       clearInterval(startingTick);
       startingTick = 0;
@@ -349,23 +427,30 @@
       if (failed) {
         status = T.tailFailed;
         detail = state.message || T.errorTitle;
+        heading = T.errorTitle;
       } else if (phase === 'needs_approval') {
         status = T.tailApproval;
         detail = T.tailApprovalDetail;
+        heading = T.tailApproval;
       } else {
         status = running ? (iosHome && !devicesReady ? T.lastSignedIn : T.signedIn())
           : waiting ? T.tailWaiting : T.tailSignedOut;
-        detail = waiting ? T.signinWait : T.tailSetup;
+        detail = running ? T.pairAccountReady : waiting ? T.signinWait : T.tailSetup;
+        heading = running ? T.pairAccountSignedTitle : waiting ? T.tailWaiting : T.pairAccountSetupTitle;
       }
     }
+    const tone = running ? 'ok' : failed ? 'err' : pending ? 'warn' : '';
+    $('tail-pill').className = tone ? `status-pill ${tone}` : 'status-pill';
+    $('tail-dot').className = running || pending ? 'live-dot pulse' : 'live-dot';
+    $('tail-tile').className = tone ? `tile pair-tile ${tone}` : 'tile pair-tile';
+    $('tail-heading').textContent = heading;
     $('tail-status').textContent = status;
     const detailLine = $('tail-detail');
     if (detailLine.textContent !== detail) detailLine.textContent = detail;
-    $('tail-dot').classList.toggle('ok', running);
-    $('tail-dot').classList.toggle('err', failed);
-    $('tail-login').hidden = !canSignIn;
+    $('open-login').hidden = !canSignIn;
     $('error-retry').hidden = !failed;
-    $('tail-download').hidden = !running;
+    $('account-done').hidden = !running;
+    $('pair-account-badge').hidden = !running;
   }
 
   function render() {
@@ -454,6 +539,7 @@
 
   function phoneStatus(p) {
     if (p.checking) return T.refreshingDevices;
+    if (p.route === 'accountless') return T.accountlessTitle;
     if (p.cached && p.online) return T.lastOnline;
     return p.online ? [T.online, T.routes[p.route]].filter(Boolean).join(' · ') : T.offlineHint;
   }
@@ -497,7 +583,7 @@
         if (p.trusted && !knownPins.has(p.ip)) trusted.push({ ...p, cached: true });
       }
     }
-    trusted.sort((a, b) => (b.online - a.online) || Number(b.route === 'lan') - Number(a.route === 'lan') || Number(b.ip === last) - Number(a.ip === last) ||
+    trusted.sort((a, b) => (b.online - a.online) || Number(b.route === 'accountless') - Number(a.route === 'accountless') || Number(b.route === 'lan') - Number(a.route === 'lan') || Number(b.ip === last) - Number(a.ip === last) ||
       phoneLabel(a).localeCompare(phoneLabel(b)));
     const displayed = new Set();
     const devices = trusted.filter(p => {
@@ -507,7 +593,7 @@
       return true;
     });
     const trustedIPs = new Set(trusted.map(p => p.ip));
-    // Unpaired phones on the local network are never offered: local pairing is by QR code alone.
+    // Unpaired LAN phones are offered only inside local pairing.
     const discovered = [...visible.values()].filter(p => p.online && !trustedIPs.has(p.ip) && p.route !== 'lan')
       .sort((a, b) => phoneLabel(a).localeCompare(phoneLabel(b)));
     $('discovered-phones').hidden = iosHome || discovered.length === 0;
@@ -537,7 +623,7 @@
     $('empty-stage').hidden = !empty;
     $('phones').classList.toggle('empty', empty);
     $('phones-card').hidden = empty || (!lead && rows.length === 0 && $('discovered-phones').hidden);
-    const online = devices.filter(p => p.online && !p.cached).length;
+    const online = devices.filter(p => p.online && !p.cached && p.route !== 'accountless').length;
     $('home-summary').textContent = !checking && devices.length > 1 ? T.devicesSummary(online, devices.length) : '';
     if (iosHome && pinsLoaded && devicesReady && cacheSettled && state.state !== 'starting' && state.state !== 'error') {
       const snapshot = {
@@ -843,7 +929,7 @@
     if (open) {
       if (addingDevice) {
         stopLanCamera();
-        lanStatus('');
+        pairStatus('lan-status');
       }
       showPrefsPage(page);
       if (page === 'root') loadPins();
@@ -1062,7 +1148,9 @@
     $('dial-why').hidden = !failed;
     const local = current?.route === 'lan';
     $('dial-why-remote').hidden = local;
-    $('dial-why-tail').hidden = local;
+    const accountless = current?.route === 'accountless';
+    $('dial-why-tail').hidden = local || accountless;
+    $('dial-why-accountless').hidden = !accountless;
     $('dial-why-lan').hidden = !local;
     $('dial-actions').hidden = !failed;
     $('dial-cancel').hidden = failed;
@@ -1153,6 +1241,7 @@
     const wasOnline = phones.some(p => p.ip === ip && p.online);
     const oldLAN = new Set(phones.filter(p => p.route === 'lan' && p.online).map(p => p.ip));
     phones = next;
+    if (lanCodePane()) renderPairingPhones();
     if (cachedPhones.length && pinsLoaded) {
       const received = new Set(next.map(p => p.ip));
       cachedPhones = cachedPhones.filter(p => !received.has(p.ip));
@@ -1244,7 +1333,80 @@
   };
   let addingDevice = false;
   let nativeDiscoveryTimer, lanCamera, lanScanTimer, lanGeneration = 0, lanPairing = false;
-  const lanStatus = key => { $('lan-status').textContent = key ? T[key] : ''; };
+  let macQRRequest = null;
+  let pairPane = 'choice', pairDiscoveryTimer = 0, pendingVerification = null, pairChannel = 'lan', selectedPairPhone = '';
+  let tailcatJob = '', tailcatPollTimer = 0, tailcatDeadline = 0, tailcatGeneration = 0;
+  let tailcatReturnPane = 'scan';
+  const pairPages = {
+    choice: 'pair-choice', scan: 'pair-scan-page', code: 'pair-code-page', account: 'pair-account-page',
+    catWait: 'pair-cat-wait-page', verify: 'pair-verify-page',
+  };
+  const pairTitles = {
+    choice: 'addDevice', account: 'pairAccountTitle',
+    catWait: 'pairCatConnectingTitle', verify: 'pairVerifyTitle',
+  };
+  const lanCodePane = () => addingDevice && pairPane === 'code' && pairChannel === 'lan';
+
+  function pairStatus(id, key, error = false) {
+    const el = $(id);
+    el.textContent = key ? T[key] : '';
+    el.classList.toggle('is-error', Boolean(key && error));
+  }
+
+  function labelPairingElement(id, key) {
+    const el = $(id);
+    el.dataset.t = key;
+    el.textContent = T[key];
+  }
+
+  function beginLanDiscovery() {
+    clearTimeout(pairDiscoveryTimer);
+    pairDiscoveryTimer = setTimeout(() => {
+      pairDiscoveryTimer = 0;
+      renderPairingPhones();
+    }, 5000);
+    startLanDiscovery();
+    renderPairingPhones();
+  }
+
+  function showPairPane(pane, focus = true) {
+    stopLanCamera();
+    for (const id of ['lan-status', 'pair-code-status', 'pair-cat-code-status', 'pair-verify-status']) pairStatus(id);
+    clearTimeout(pairDiscoveryTimer);
+    pairDiscoveryTimer = 0;
+    if (pairPane === 'catWait' && pane !== 'catWait') cancelTailcatPairing();
+    if (pairPane === 'code' && pane !== 'verify') $('pair-cat-invite').value = '';
+    if (pane === 'choice') {
+      $('pair-code').value = '';
+      selectedPairPhone = '';
+    }
+    pairPane = pane;
+    if (pane !== 'verify') pendingVerification = null;
+    for (const [name, id] of Object.entries(pairPages)) $(id).hidden = name !== pane;
+    const tailcat = pairChannel === 'tailcat';
+    const tabbed = pane === 'scan' || pane === 'code';
+    $('pair-method-tabs').hidden = !tabbed;
+    $('pair-scan').setAttribute('aria-checked', String(pane === 'scan'));
+    $('pair-enter-code').setAttribute('aria-checked', String(pane === 'code'));
+    const codeTitle = tailcat ? 'pairCatPaste' : 'pairCodeEntry';
+    const title = tabbed ? (tailcat ? 'pairCatTitle' : 'pairNearbyTitle') : pairTitles[pane];
+    labelPairingElement('connection-heading', title);
+    labelPairingElement('pair-back-label', 'back');
+    if (tabbed) {
+      labelPairingElement('pair-enter-code', codeTitle);
+      labelPairingElement('pair-scan-foot', tailcat ? 'pairScanFootCat' : 'pairScanFootLan');
+    }
+    if (focus) $('connection-heading').focus();
+    if (pane === 'account') renderTailStatus();
+    if (pane === 'code') {
+      $('pair-code-form').hidden = tailcat;
+      $('pair-cat-form').hidden = !tailcat;
+      if (tailcat) {
+        $('pair-device-row').hidden = true;
+        $('pair-cat-submit').disabled = !$('pair-cat-invite').value.trim();
+      } else beginLanDiscovery();
+    }
+  }
 
   function startLanDiscovery() {
     api('/api/lan/discover', {}).catch(() => {});
@@ -1257,10 +1419,8 @@
   function showAddDevice(open, focus = false) {
     if (addingDevice === open) return;
     addingDevice = open;
-    if (!open) {
-      stopLanCamera();
-      lanStatus('');
-    }
+    showPairPane('choice', false);
+    if (open) renderTailStatus();
     $('device-home').hidden = open;
     $('add-device-page').hidden = !open;
     if (focus) $(open ? 'connection-heading' : 'add-device').focus();
@@ -1269,11 +1429,18 @@
 
   function stopLanCamera() {
     lanGeneration++;
+    if (macQRRequest !== null) {
+      const request = macQRRequest;
+      macQRRequest = null;
+      if (request.source === 'camera') tellHost({ type: 'lan_qr_camera_cancel' });
+    }
     clearInterval(lanScanTimer);
     lanCamera?.getTracks().forEach(track => track.stop());
     lanCamera = null;
     const preview = $('lan-preview');
     if (preview) { preview.srcObject = null; preview.hidden = true; }
+    $('lan-preview-wrap').hidden = true;
+    $('lan-placeholder').hidden = false;
   }
 
   function decodeLanQR(image, width, height) {
@@ -1288,32 +1455,231 @@
     return window.jsQR(data.data, data.width, data.height, { inversionAttempts: 'dontInvert' })?.data || '';
   }
 
-  async function pairLanQR(invitation) {
+  const pairingButtons = ['lan-camera', 'lan-image', 'pair-code-submit', 'pair-verify-confirm'];
+  async function submitLANPairing(payload) {
     if (lanPairing || !addingDevice) return;
     stopLanCamera();
-    if (!invitation.startsWith('ddremote://lan?') || invitation.length > 256) {
-      lanStatus('lanQrInvalid');
-      return;
-    }
     lanPairing = true;
-    $('lan-camera').disabled = $('lan-image').disabled = true;
+    for (const id of pairingButtons) $(id).disabled = true;
     const generation = lanGeneration;
-    lanStatus('lanPairing');
+    const fromQR = Boolean(payload.invitation);
+    const status = fromQR ? 'lan-status' : 'pair-verify-status';
+    pairStatus(status, 'lanPairing');
     try {
-      const phone = await api('/api/lan/pair', { invitation });
+      const phone = await api('/api/lan/pair', { ...payload, channel: 'lan' });
       if (phone.displayName) savePhoneInfo(phone.ip, { name: phone.displayName, model: phone.model });
       if (generation === lanGeneration) showAddDevice(false, true);
-    } catch (_) {
-      if (generation === lanGeneration) lanStatus('lanPairFailed');
+    } catch (err) {
+      if (generation === lanGeneration) {
+        if (err.status === 412 && !fromQR) pendingVerification = null;
+        pairStatus(status, fromQR ? 'lanPairFailed'
+          : err.status === 412 ? 'pairKeyMismatch' : err.status === 404 ? 'pairPhoneMissing' : 'pairCodeFailed', true);
+      }
     } finally {
       lanPairing = false;
-      $('lan-camera').disabled = $('lan-image').disabled = false;
+      for (const id of pairingButtons) $(id).disabled = false;
+      if (lanCodePane()) renderPairingPhones();
+      if (pairPane === 'verify') $('pair-verify-confirm').disabled = !pendingVerification;
     }
   }
 
+  function pairLanQR(invitation) {
+    if (pairChannel === 'tailcat') {
+      if (invitation.startsWith('ddremote://tailcat?') && invitation.length <= 2400) void startTailcatPairing(invitation, 'qr');
+      else { stopLanCamera(); pairStatus('lan-status', 'lanQrInvalid', true); }
+      return;
+    }
+    if (pairChannel !== 'lan' || !invitation.startsWith('ddremote://lan?') || invitation.length > 256) {
+      stopLanCamera();
+      pairStatus('lan-status', 'lanQrInvalid', true);
+      return;
+    }
+    return submitLANPairing({ invitation });
+  }
+
+  function cancelTailcatPairing() {
+    tailcatGeneration++;
+    clearTimeout(tailcatPollTimer);
+    const id = tailcatJob;
+    tailcatJob = '';
+    if (id) api('/api/tailcat/invite', { action: 'cancel', id }).catch(() => {});
+  }
+
+  function showTailcatPairing(state) {
+    if (state.state === 'paired') {
+      if (state.phone?.displayName) savePhoneInfo(state.phone.ip, { name: state.phone.displayName, model: state.phone.model });
+      showAddDevice(false, true);
+      return;
+    }
+    const waiting = state.state === 'waiting';
+    const connecting = state.state === 'connecting';
+    const failed = !waiting && !connecting;
+    const verification = $('pair-cat-verification');
+    verification.hidden = !waiting;
+    verification.textContent = waiting ? state.verification || '' : '';
+    $('pair-cat-verify-label').hidden = !waiting;
+    $('pair-cat-code-panel').hidden = !waiting;
+    $('pair-cat-wait-pill').hidden = !waiting;
+    $('pair-cat-spinner-tile').hidden = !connecting;
+    $('pair-cat-spinner').hidden = !connecting;
+    $('pair-cat-shield-tile').hidden = !waiting;
+    $('pair-cat-error-tile').hidden = !failed;
+    $('pair-cat-actions').hidden = !failed;
+    const titleKey = waiting ? 'pairCatWaitingTitle' : connecting ? 'pairCatConnectingTitle' : 'pairCatFailedTitle';
+    labelPairingElement('connection-heading', titleKey);
+    labelPairingElement('pair-cat-title', titleKey);
+    labelPairingElement('pair-back-label', waiting || connecting ? 'cancel' : 'back');
+    labelPairingElement('pair-cat-status', {
+      waiting: 'pairCatWaiting', connecting: 'pairCatConnecting', expired: 'pairCatInvalid',
+      mismatch: 'pairCatMismatch', failed: 'pairCatFailed',
+    }[state.state] || 'pairCatFailed');
+  }
+
+  async function pollTailcatPairing(id) {
+    if (id !== tailcatJob || pairPane !== 'catWait') return;
+    if (performance.now() >= tailcatDeadline) {
+      cancelTailcatPairing();
+      showTailcatPairing({ state: 'expired' });
+      return;
+    }
+    try {
+      const state = await api('/api/tailcat/invite', { action: 'status', id });
+      if (id !== tailcatJob) return;
+      showTailcatPairing(state);
+      if (state.state !== 'waiting' && state.state !== 'connecting') return;
+    } catch (_) {
+      if (id !== tailcatJob) return;
+    }
+    tailcatPollTimer = setTimeout(() => pollTailcatPairing(id), 1000);
+  }
+
+  async function startTailcatPairing(invitation, via) {
+    if (!addingDevice || pairChannel !== 'tailcat' || pairPane !== (via === 'qr' ? 'scan' : 'code')) return;
+    tailcatReturnPane = pairPane;
+    showPairPane('catWait');
+    const generation = ++tailcatGeneration;
+    tailcatDeadline = performance.now() + 185000;
+    showTailcatPairing({ state: 'connecting' });
+    try {
+      const reply = await api('/api/tailcat/invite', { action: 'start', invitation, via });
+      if (generation !== tailcatGeneration || pairPane !== 'catWait' || !addingDevice) {
+        api('/api/tailcat/invite', { action: 'cancel', id: reply.id }).catch(() => {});
+        return;
+      }
+      tailcatJob = reply.id;
+      void pollTailcatPairing(tailcatJob);
+    } catch (err) {
+      if (generation === tailcatGeneration && pairPane === 'catWait')
+        showTailcatPairing({ state: err.status === 400 ? 'expired' : 'failed' });
+    }
+  }
+
+  function renderPairingPhones() {
+    const local = phones.filter(p => p.online && p.route === 'lan');
+    const target = local.length === 1 ? local[0].ip : local.some(p => p.ip === selectedPairPhone) ? selectedPairPhone : '';
+    selectedPairPhone = target;
+    const list = $('pair-device-list');
+    $('pair-device-row').hidden = local.length <= 1;
+    if (local.length > 1) {
+      const signature = JSON.stringify([target, local.map(p => [p.ip, p.displayName || p.name])]);
+      if (list.dataset.rendered !== signature) {
+        list.dataset.rendered = signature;
+        list.replaceChildren(...local.map(p => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'row no-tile';
+          b.dataset.ip = p.ip;
+          b.setAttribute('role', 'radio');
+          b.setAttribute('aria-checked', String(p.ip === target));
+          b.innerHTML = '<span class="text"><span class="t-body"></span><span class="t-small"></span></span><span class="check" aria-hidden="true"></span>';
+          b.querySelector('.t-body').textContent = p.displayName || p.name;
+          b.querySelector('.t-small').textContent = p.ip;
+          b.addEventListener('click', () => { selectedPairPhone = p.ip; renderPairingPhones(); });
+          return b;
+        }));
+      }
+    } else if (list.dataset.rendered) {
+      list.dataset.rendered = '';
+      list.replaceChildren();
+    }
+    $('pair-target-bar').hidden = local.length !== 1;
+    if (local.length === 1) {
+      $('pair-target-name').textContent = `${local[0].displayName || local[0].name} · ${local[0].ip}`;
+    }
+    const searching = local.length === 0 && Boolean(pairDiscoveryTimer);
+    $('pair-discovery-box').hidden = local.length > 0;
+    $('pair-discovery-spinner').hidden = !searching;
+    $('pair-discovery-status').textContent = local.length ? '' : searching ? T.pairFinding : T.pairNoPhones;
+    $('pair-rediscover').hidden = local.length > 0 || searching;
+    $('pair-code-submit').disabled = lanPairing || !target || !/^[0-9]{6}$/.test($('pair-code').value);
+  }
+
+  $('pair-nearby').addEventListener('click', () => { pairChannel = 'lan'; showPairPane('scan'); });
+  $('pair-cat').addEventListener('click', () => { pairChannel = 'tailcat'; showPairPane('scan'); });
+  $('pair-account').addEventListener('click', () => showPairPane('account'));
+  $('pair-scan').addEventListener('click', () => { if (pairPane !== 'scan') showPairPane('scan', false); });
+  $('pair-enter-code').addEventListener('click', () => { if (pairPane !== 'code') showPairPane('code', false); });
+  $('pair-rediscover').addEventListener('click', () => { if (lanCodePane()) beginLanDiscovery(); });
+  $('pair-cat-retry').addEventListener('click', () => showPairPane(tailcatReturnPane));
+  $('account-done').addEventListener('click', () => showAddDevice(false, true));
+  $('pair-cat-form').addEventListener('submit', e => {
+    e.preventDefault();
+    if (pairPane !== 'code' || pairChannel !== 'tailcat') return;
+    const invitation = $('pair-cat-invite').value.trim();
+    if (!invitation.startsWith('ddremote://tailcat?') || invitation.length > 2400) {
+      pairStatus('pair-cat-code-status', 'pairCatCodeInvalid', true);
+      return;
+    }
+    void startTailcatPairing(invitation, 'code');
+  });
+  $('pair-code').addEventListener('input', () => {
+    const cleaned = String($('pair-code').value || '').replace(/\D+/g, '').slice(0, 6);
+    if ($('pair-code').value !== cleaned) $('pair-code').value = cleaned;
+    pairStatus('pair-code-status');
+    renderPairingPhones();
+  });
+  $('pair-cat-invite').addEventListener('input', () => {
+    $('pair-cat-submit').disabled = !$('pair-cat-invite').value.trim();
+    pairStatus('pair-cat-code-status');
+  });
+  $('pair-code-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const ip = selectedPairPhone;
+    const code = $('pair-code').value;
+    if (!ip || !/^[0-9]{6}$/.test(code) || !lanCodePane() || lanPairing) return;
+    stopLanCamera();
+    pairStatus('lan-status');
+    lanPairing = true;
+    for (const id of pairingButtons) $(id).disabled = true;
+    pairStatus('pair-code-status', 'pairChecking');
+    const generation = lanGeneration;
+    try {
+      // The phone only receives a TLS handshake before the user confirms its key.
+      const verification = await api('/api/lan/verify', { ip, channel: 'lan' });
+      if (generation !== lanGeneration || selectedPairPhone !== ip || $('pair-code').value !== code) return;
+      if (!/^[0-9a-f]{64}$/.test(verification?.pin)) throw new Error('Invalid device fingerprint');
+      pendingVerification = { ip, code, pin: verification.pin };
+      showPairPane('verify');
+      $('pair-verification-code').textContent = formatPin(verification.pin);
+    } catch (_) {
+      if (generation === lanGeneration) pairStatus('pair-code-status', 'pairPhoneMissing', true);
+    } finally {
+      lanPairing = false;
+      for (const id of pairingButtons) $(id).disabled = false;
+      if (lanCodePane()) {
+        renderPairingPhones();
+        if ($('pair-code-status').textContent === T.pairChecking) pairStatus('pair-code-status');
+      }
+    }
+  });
+  $('pair-verify-confirm').addEventListener('click', () => {
+    if (pairPane === 'verify' && pendingVerification) void submitLANPairing(pendingVerification);
+  });
+  $('pair-verify-back').addEventListener('click', () => showPairPane('code'));
+
   async function scanLanImage(src) {
-    if (!addingDevice || lanPairing) return;
-    if (!src) { lanStatus('lanQrInvalid'); return; }
+    if (!addingDevice || pairPane !== 'scan' || lanPairing) return;
+    if (!src) { pairStatus('lan-status', 'lanQrInvalid', true); return; }
     const generation = lanGeneration;
     const image = new Image();
     image.src = src;
@@ -1322,17 +1688,19 @@
       if (generation !== lanGeneration) return;
       const invitation = decodeLanQR(image, image.naturalWidth, image.naturalHeight);
       if (invitation) await pairLanQR(invitation);
-      else lanStatus('lanQrInvalid');
-    } catch (_) { if (generation === lanGeneration) lanStatus('lanQrInvalid'); }
+      else pairStatus('lan-status', 'lanQrInvalid', true);
+    } catch (_) { if (generation === lanGeneration) pairStatus('lan-status', 'lanQrInvalid', true); }
   }
 
-  $('lan-image')?.addEventListener('click', () => {
-    if (lanPairing || !addingDevice) return;
+  function choosePairingImage() {
+    if (lanPairing || !addingDevice || pairPane !== 'scan' || macQRRequest !== null) return;
     stopLanCamera();
-    lanStatus('');
-    if (/Android/i.test(navigator.userAgent || '')) tellHost({ type: 'lan_qr_file' });
+    pairStatus('lan-status');
+    if (window.ddNativePairingQR) readMacPairingQR('image');
+    else if (/Android/i.test(navigator.userAgent || '')) tellHost({ type: 'lan_qr_file' });
     else $('lan-file').click();
-  });
+  }
+  $('lan-image').addEventListener('click', choosePairingImage);
   window.ddLanImage = base64 => {
     if (typeof base64 === 'string' && base64.length <= 2_000_000)
       void scanLanImage(base64 ? 'data:image/jpeg;base64,' + base64 : '');
@@ -1340,16 +1708,17 @@
   $('lan-file')?.addEventListener('change', async e => {
     const file = e.currentTarget.files?.[0];
     e.currentTarget.value = '';
-    if (!file || !addingDevice) return;
-    if (file.size > 12 * 1024 * 1024) { lanStatus('lanQrInvalid'); return; }
+    if (!file || !addingDevice || pairPane !== 'scan') return;
+    if (file.size > 12 * 1024 * 1024) { pairStatus('lan-status', 'lanQrInvalid', true); return; }
     const url = URL.createObjectURL(file);
     try { await scanLanImage(url); }
     finally { URL.revokeObjectURL(url); }
   });
-  $('lan-camera')?.addEventListener('click', async () => {
-    if (lanPairing || !addingDevice) return;
+  async function scanPairingCamera() {
+    if (lanPairing || !addingDevice || pairPane !== 'scan' || macQRRequest !== null) return;
     stopLanCamera();
-    lanStatus('');
+    pairStatus('lan-status');
+    if (window.ddNativePairingQR) { readMacPairingQR('camera'); return; }
     const generation = lanGeneration;
     const preview = $('lan-preview');
     try {
@@ -1358,7 +1727,8 @@
       lanCamera = stream;
       preview.srcObject = stream;
       preview.hidden = false;
-      lanStatus('lanScanning');
+      $('lan-preview-wrap').hidden = false;
+      $('lan-placeholder').hidden = true;
       lanScanTimer = setInterval(() => {
         try {
           const invitation = decodeLanQR(preview, preview.videoWidth, preview.videoHeight);
@@ -1366,9 +1736,26 @@
         } catch (_) {}
       }, 250);
     } catch (_) {
-      if (generation === lanGeneration) lanStatus('lanCameraOff');
+      if (generation === lanGeneration) pairStatus('lan-status', 'lanCameraOff', true);
     }
-  });
+  }
+  function readMacPairingQR(source) {
+    if (tellHost({ type: 'lan_qr_read', source, request: lanGeneration, channel: pairChannel })) {
+      macQRRequest = { id: lanGeneration, source };
+      pairStatus('lan-status', source === 'camera' ? 'lanCameraOpening' : 'lanImageReading');
+    } else {
+      pairStatus('lan-status', source === 'camera' ? 'lanCameraOff' : 'lanQrInvalid', true);
+    }
+  }
+  window.ddMacPairingQRResult = (request, status, invitation) => {
+    if (request !== macQRRequest?.id || !addingDevice || pairPane !== 'scan') return;
+    macQRRequest = null;
+    if (status === 'found' && typeof invitation === 'string') void pairLanQR(invitation);
+    else if (status === 'denied') pairStatus('lan-status', 'lanCameraDenied', true);
+    else if (status === 'invalid') pairStatus('lan-status', 'lanQrInvalid', true);
+    else pairStatus('lan-status', status === 'cancelled' ? undefined : 'lanCameraOff', status !== 'cancelled');
+  };
+  $('lan-camera').addEventListener('click', scanPairingCamera);
   window.ddLanFound = ip => {
     if (typeof ip === 'string') api('/api/lan/discovered', { ip }).catch(() => {});
   };
@@ -1377,9 +1764,13 @@
 
   $('open-prefs')?.addEventListener('click', () => togglePrefs(true, 'root'));
   $('add-device').addEventListener('click', () => showAddDevice(true, true));
-  $('add-device-back').addEventListener('click', () => showAddDevice(false, true));
-  $('add-open-site')?.addEventListener('click', () => openExternal('https://dd-remote.ybblab.com'));
-  $('add-copy-site')?.addEventListener('click', () => copyText('https://dd-remote.ybblab.com', $('add-copy-site')));
+  function backFromPairing() {
+    if (pairPane === 'choice') showAddDevice(false, true);
+    else if (pairPane === 'verify') showPairPane('code');
+    else if (pairPane === 'catWait') showPairPane(tailcatReturnPane);
+    else showPairPane('choice');
+  }
+  $('add-device-back').addEventListener('click', backFromPairing);
   $('hero-go')?.addEventListener('click', () => { if (heroLead?.online && !heroLead.cached) connect(heroLead); });
   function closePrefs() {
     togglePrefs(false);
@@ -1409,7 +1800,7 @@
       return true;
     }
     if (addingDevice) {
-      showAddDevice(false, true);
+      backFromPairing();
       return true;
     }
     return false;
@@ -1477,7 +1868,6 @@
     openExternal(state.url);
     renderTailStatus();
   });
-  $('copy-login')?.addEventListener('click', () => copyText(state.url, $('copy-login')));
   $('sign-out')?.addEventListener('click', async () => {
     if (!confirm(T.signOutAsk)) return;
     refreshRequest?.abort();
@@ -1528,7 +1918,8 @@
         cachedPhones = cachedPhones.filter(p => p.route === 'lan');
       }
       applyDeviceSnapshot(snapshot);
-      const status = { running: 'refreshedDevices', needs_login: 'signinOpen', needs_approval: 'tailApproval' }[state.state];
+      const status = phones.some(p => p.route === 'accountless') ? 'refreshedDevices' :
+        { running: 'refreshedDevices', needs_login: 'signinOpen', needs_approval: 'tailApproval' }[state.state];
       finishRefresh(automatic && status ? '' : status || 'refreshDevicesFailed');
       render();
     } catch (err) {
@@ -1573,7 +1964,7 @@
     // A refresh response and the live stream can reach the page in either order.
     if (m.revision < devicesRevision) return;
     devicesRevision = m.revision;
-    const signedInBefore = state.state === 'running';
+    const completedLogin = addingDevice && pairPane === 'account' && loginURLInUse && m.state.state === 'running';
     devicesReady = true;
     state = m.state;
     if (m.version && m.version !== appVersion) {
@@ -1581,7 +1972,7 @@
       postToFrame({ type: 'version', version: appVersion, appUpdates: true });
     }
     updatePhones(m.phones);
-    if (addingDevice && !signedInBefore && state.state === 'running') showAddDevice(false);
+    if (completedLogin) showAddDevice(false, true);
     if (iosHome && !cacheSettled && !settleTimer && state.state !== 'starting' && state.state !== 'error') {
       // Local discovery can finish after the first snapshot on a cold start.
       settleTimer = setTimeout(() => {
@@ -1606,7 +1997,7 @@
       else if (m.type === 'network_changed') networkChanged();
       else if (m.type === 'phone_pin') {
         // A device just paired: return to the list so the user can choose when to connect.
-        if (m.pin && !knownPins.has(m.ip) && addingDevice) showAddDevice(false);
+        if (m.pin && !knownPins.has(m.ip) && addingDevice && !lanPairing && pairPane !== 'catWait') showAddDevice(false);
         if (m.pin) knownPins.set(m.ip, m.pin);
         else knownPins.delete(m.ip);
         if (current && m.ip === current.ip && m.pin) postToFrame({ type: 'phone_pin', pin: m.pin });
@@ -1627,7 +2018,7 @@
       stream.close();
       events = null;
       devicesReady = false;
-      if (!iosHome) phones = phones.map(p => p.route === 'lan' ? p : { ...p, route: '' });
+      if (!iosHome) phones = phones.map(p => ['lan', 'accountless'].includes(p.route) ? p : { ...p, route: '' });
       sendDevices();
       render();
       eventRetry = setTimeout(listen, 1500);

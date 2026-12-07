@@ -52,6 +52,7 @@ class PairingRegistry(
         val os: String = "",
         val client: String = "",
         val via: Via = Via.CODE,
+        val accountlessKey: String = "",
     )
 
     data class PairResult(val id: String, val name: String, val token: String, val device: TrustedDevice)
@@ -86,7 +87,7 @@ class PairingRegistry(
     }
 
     @Synchronized
-    fun redeem(code: String, info: DeviceInfo = DeviceInfo(), via: Via = Via.CODE): Redemption {
+    fun redeem(code: String, info: DeviceInfo = DeviceInfo(), via: Via = Via.CODE, accountlessKey: String = ""): Redemption {
         val pending = pendingCode ?: return Redemption.Refused(Refusal.NO_CODE, 0)
         if (now() >= expiresAt) {
             pendingCode = null
@@ -102,6 +103,14 @@ class PairingRegistry(
             }
             return Redemption.Refused(Refusal.WRONG_CODE, left)
         }
+        val result = addDevice(info, via, accountlessKey)
+        pendingCode = null
+        return Redemption.Paired(result)
+    }
+
+    /** Called by the pairing-only listener after the device owner approves its authenticated peer. */
+    @Synchronized
+    internal fun addDevice(info: DeviceInfo, via: Via, accountlessKey: String): PairResult {
         val token = randomValue(32)
         val timestamp = wallClock()
         val device = TrustedDevice(
@@ -115,10 +124,10 @@ class PairingRegistry(
             os = sanitizeField(info.os),
             client = sanitizeField(info.client),
             via = via,
+            accountlessKey = accountlessKey,
         )
         writeDevices(readDevices() + device)
-        pendingCode = null
-        return Redemption.Paired(PairResult(device.id, device.name, token, device))
+        return PairResult(device.id, device.name, token, device)
     }
 
     @Synchronized
@@ -201,6 +210,7 @@ class PairingRegistry(
                                 os = obj.optString("os"),
                                 client = obj.optString("client"),
                                 via = Via.of(obj.optString("via")),
+                                accountlessKey = obj.optString("accountlessKey"),
                             )
                         )
                     }
@@ -230,6 +240,7 @@ class PairingRegistry(
                     .put("os", d.os)
                     .put("client", d.client)
                     .put("via", d.via.wire)
+                    .put("accountlessKey", d.accountlessKey)
             )
         }
         saveRaw(array.toString())

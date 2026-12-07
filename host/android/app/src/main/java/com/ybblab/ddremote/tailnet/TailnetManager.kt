@@ -8,6 +8,8 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import com.ybblab.ddremote.vault.KeystoreVault
@@ -29,6 +31,7 @@ data class TailnetState(
     val addresses: List<String> = emptyList(),
     val dnsName: String = "",
     val message: String = "",
+    val connection: String? = null,
 ) {
     enum class Status { OFF, UNAVAILABLE, STARTING, NEEDS_LOGIN, RUNNING, ERROR }
     val address: String? get() = addresses.firstOrNull { it.startsWith("100.") }
@@ -53,6 +56,7 @@ internal fun TailnetState.after(line: String): TailnetState {
                 addresses = List(ips?.length() ?: 0) { ips!!.getString(it) },
                 dnsName = event.optString("dns").trimEnd('.'),
                 message = "",
+                connection = event.optString("connection").takeIf { it.startsWith("tc") },
             )
         }
         "error" -> copy(status = TailnetState.Status.ERROR, message = event.optString("message").take(200))
@@ -68,21 +72,28 @@ internal fun TailnetState.after(line: String): TailnetState {
 class TailnetManager(
     private val context: Context,
     private val bridgeSecret: ByteArray,
+    private val accountlessKeys: (() -> List<String>)? = null,
 ) {
+    private val accountless = accountlessKeys != null
+    private val setting = if (accountless) "accountless_enabled" else KEY_ENABLED
+    private val stateDir = if (accountless) "accountless" else "tailnet"
     private val prefs = context.getSharedPreferences("remote_settings", Context.MODE_PRIVATE)
     private val helper get() = File(context.applicationInfo.nativeLibraryDir, "libtsnet.so")
     private val _state = MutableStateFlow(TailnetState(if (helper.canExecute()) TailnetState.Status.OFF else TailnetState.Status.UNAVAILABLE))
     val state: StateFlow<TailnetState> = _state.asStateFlow()
+    internal val invitations = TailcatInvitations()
+    private val invitationClock = Handler(Looper.getMainLooper())
+    private val expireInvitation = Runnable { cancelPairingInvitation() }
     @Volatile private var process: Process? = null
     @Volatile private var wanted = false
     private var nextStartAt = 0L
 
     /** The owner's choice; the node runs only while this is on. */
     var enabled: Boolean
-        get() = prefs.getBoolean(KEY_ENABLED, false)
+        get() = prefs.getBoolean(setting, false)
         set(value) {
-            prefs.edit().putBoolean(KEY_ENABLED, value).apply()
-            if (value) start() else stop()
+            prefs.edit().putBoolean(setting, value).apply()
+            if (!value) stop() else if (!accountless) start()
         }
 
     val available: Boolean get() = helper.canExecute()
@@ -97,12 +108,13 @@ class TailnetManager(
      */
     private val stateKey: ByteArray by lazy {
         val vaultDir = File(context.noBackupFilesDir, "vault")
-        val vault = KeystoreVault(vaultDir, STATE_KEY_NAME)
-        val file = File(vaultDir, "$STATE_KEY_NAME.sealed")
+        val keyName = if (accountless) "accountless-state" else STATE_KEY_NAME
+        val vault = KeystoreVault(vaultDir, keyName)
+        val file = File(vaultDir, "$keyName.sealed")
         runCatching { vault.open(file.readBytes()).takeIf { it.size == 32 } }.getOrNull() ?: ByteArray(32).also { raw ->
             SecureRandom().nextBytes(raw)
             vaultDir.mkdirs()
-            val temporary = File.createTempFile("$STATE_KEY_NAME-", ".tmp", vaultDir)
+            val temporary = File.createTempFile("$keyName-", ".tmp", vaultDir)
             try {
                 temporary.writeBytes(vault.seal(raw))
                 Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
@@ -125,15 +137,17 @@ class TailnetManager(
         wanted = true
         nextStartAt = SystemClock.elapsedRealtime() + RESTART_DELAY_MS
         _state.value = TailnetState(TailnetState.Status.STARTING)
-        val dir = File(context.filesDir, "tailnet").apply { mkdirs() }
+        val dir = File(context.filesDir, stateDir).apply { mkdirs() }
         publishInterfaces(dir) // the helper reads this file as soon as it starts
         val connectivity = context.getSystemService(ConnectivityManager::class.java)
         val defaultRoute = connectivity?.activeNetwork?.let { connectivity.getLinkProperties(it)?.interfaceName }.orEmpty()
         val child = try {
-            ProcessBuilder(
+            val command = mutableListOf(
                 helper.absolutePath, "-dir", dir.absolutePath, "-hostname", deviceName(), "-forward", localServer,
                 "-default-interface", defaultRoute,
             )
+            if (accountless) command.add("-accountless")
+            ProcessBuilder(command)
                 .redirectError(File("/dev/null"))
                 .start()
         } catch (error: Exception) {
@@ -150,6 +164,7 @@ class TailnetManager(
                 .put("secret", bridgeSecret.hex())
                 .toString(),
         )
+        syncAllowedControllers()
         // Re-read after spawning in case a registered callback ran while there was no helper.
         refreshNetwork(dir, connectivity)
         watchNetwork(dir)
@@ -164,6 +179,14 @@ class TailnetManager(
                 child.inputStream.bufferedReader().forEachLine { line ->
                     synchronized(this) {
                         if (process !== child) return@forEachLine
+                        if (accountless && line.contains("\"invite_")) {
+                            val event = runCatching { JSONObject(line) }.getOrNull()
+                            when (event?.optString("type")) {
+                                "invite_ready" -> invitations.ready(event.optString("id"), event.optString("connection"))
+                                "invite_error" -> invitations.fail(event.optString("id"))
+                            }
+                            return@forEachLine
+                        }
                         if (line.contains("\"peer_rejected\"")) onPeerRejected?.invoke()
                         _state.value = _state.value.after(line)
                     }
@@ -175,12 +198,38 @@ class TailnetManager(
                 if (process !== child) return@thread
                 child.destroy()
                 process = null
+                invitations.cancel(TailcatInvitations.Phase.UNAVAILABLE)
                 nextStartAt = SystemClock.elapsedRealtime() + RESTART_DELAY_MS
-                _state.value = _state.value.copy(status = TailnetState.Status.ERROR, message = "stopped")
+                _state.value = TailnetState(TailnetState.Status.ERROR, message = "stopped")
             }
             Thread.sleep(RESTART_DELAY_MS)
             maintainConnection(localServer)
         }
+    }
+
+    @Synchronized internal fun syncAllowedControllers() {
+        val keys = accountlessKeys?.invoke() ?: return
+        tellHelper(JSONObject().put("cmd", "allow").put("keys", org.json.JSONArray(keys)).toString())
+    }
+
+    @Synchronized
+    internal fun startPairingInvitation(pin: String) {
+        if (!accountless || !enabled || _state.value.status != TailnetState.Status.RUNNING || pin.isEmpty()) {
+            invitations.cancel(TailcatInvitations.Phase.UNAVAILABLE)
+            return
+        }
+        val id = invitations.begin(pin)
+        invitationClock.removeCallbacks(expireInvitation)
+        invitationClock.postDelayed(expireInvitation, TailcatInvitations.LIFETIME_MS)
+        tellHelper(JSONObject().put("cmd", "invite").put("invite", id).toString())
+    }
+
+    @Synchronized
+    internal fun cancelPairingInvitation(keepReceipt: Boolean = false) {
+        if (keepReceipt && invitations.view.value.phase == TailcatInvitations.Phase.COMPLETE) return
+        invitationClock.removeCallbacks(expireInvitation)
+        invitations.cancel()
+        if (accountless) tellHelper(JSONObject().put("cmd", "cancel_invite").toString())
     }
 
     /** Also covers a helper that failed to spawn and never had a reader to schedule a restart. */
@@ -190,6 +239,8 @@ class TailnetManager(
 
     @Synchronized fun stop() {
         wanted = false
+        invitationClock.removeCallbacks(expireInvitation)
+        invitations.cancel()
         unwatchNetwork()
         val child = process ?: run {
             _state.value = TailnetState(if (available) TailnetState.Status.OFF else TailnetState.Status.UNAVAILABLE)

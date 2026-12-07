@@ -33,6 +33,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -88,9 +89,10 @@ type Options struct {
 // Core is one running core.
 type Core struct {
 	// URL is the address of the app's pages, with this run's key; the window shows it.
-	URL      string
-	server   *tsnet.Server
-	shutdown func(then func())
+	URL         string
+	server      *tsnet.Server
+	accountless *accountlessStore
+	shutdown    func(then func())
 }
 
 // Stop ends the core: the pages, every phone tunnel and the tailnet. It returns within about two seconds.
@@ -99,6 +101,9 @@ func (c *Core) Stop() { c.shutdown(nil) }
 // NetworkChanged tells the core that the device's network changed, where the system does not let it notice by
 // itself (Android hides network changes from native code).
 func (c *Core) NetworkChanged() {
+	if c.accountless != nil {
+		c.accountless.resetClients(false)
+	}
 	if sys := c.server.Sys(); sys != nil {
 		if mon, ok := sys.NetMon.GetOK(); ok {
 			mon.InjectEvent()
@@ -115,6 +120,7 @@ type hub struct {
 	phones        []phone
 	clients       map[chan []byte]struct{}
 	lan           map[string]lanDevice
+	accountless   map[string]phone
 	startLAN      sync.Once
 	discoverLAN   func()
 	tailnetChecks chan chan []byte
@@ -124,7 +130,7 @@ type hub struct {
 func newHub(version string) *hub {
 	return &hub{
 		version: version, state: map[string]string{"state": "starting"}, phones: []phone{},
-		lan: map[string]lanDevice{}, clients: map[chan []byte]struct{}{},
+		lan: map[string]lanDevice{}, accountless: map[string]phone{}, clients: map[chan []byte]struct{}{},
 		tailnetChecks: make(chan chan []byte), tailnetDone: make(chan struct{}),
 	}
 }
@@ -268,12 +274,17 @@ func Start(opts Options) (*Core, error) {
 		return fail(err)
 	}
 	tokenBox, err := newSealBox(sealKey, "pairing-tokens")
+	if err != nil {
+		clear(sealKey)
+		return fail(err)
+	}
+	h := newHub(opts.Version)
+	accountless, err := openAccountlessStore(opts.Dir, sealKey, h)
 	clear(sealKey)
 	if err != nil {
 		return fail(err)
 	}
 
-	h := newHub(opts.Version)
 	hostname := controllerHostname(device.get())
 	discard := func(string, ...any) {}
 	s := &tsnet.Server{Dir: opts.Dir, Store: store, Hostname: hostname, Logf: discard, UserLogf: discard}
@@ -294,11 +305,16 @@ func Start(opts Options) (*Core, error) {
 	shellHost := ln.Addr().String()
 	shellOrigin := fmt.Sprintf("http://%s", shellHost)
 	tokens := &tokenStore{dir: opts.Dir, box: tokenBox}
-	proxies := &proxySet{dir: opts.Dir, server: s, byIP: map[netip.Addr]*proxy{}, hub: h, shellOrigin: shellOrigin, tokens: tokens}
+	proxies := &proxySet{dir: opts.Dir, server: s, byIP: map[netip.Addr]*proxy{}, hub: h, shellOrigin: shellOrigin, tokens: tokens, accountless: accountless}
 	if err := tokens.rekey(proxies.allPins()); err != nil {
 		_ = ln.Close()
 		cancel()
 		return fail(err)
+	}
+	for id, peer := range accountless.peers {
+		if proxies.pinFor(id) != "" {
+			h.accountless[id] = peer.Phone
+		}
 	}
 	var lcRef struct {
 		sync.Mutex
@@ -353,7 +369,7 @@ func Start(opts Options) (*Core, error) {
 	}()
 	// The non-secret boot nonce makes reloading the fixed shell port after a restart or sign-out a full
 	// document load instead of a same-document fragment change.
-	return &Core{URL: fmt.Sprintf("http://%s/?s=%s#k=%s", shellHost, bootNonce, key), server: s, shutdown: shutdown}, nil
+	return &Core{accountless: accountless, URL: fmt.Sprintf("http://%s/?s=%s#k=%s", shellHost, bootNonce, key), server: s, shutdown: shutdown}, nil
 }
 
 // joinTailnet brings the tailnet up and then watches for phones until ctx ends; the pages see every step.
@@ -746,28 +762,133 @@ func shellHandler(h *hub, key, shellHost, shellOrigin string, proxies *proxySet,
 		h.rememberLAN(phone{Name: "DD-Remote", IP: addr.String(), Online: true, Route: "lan"})
 		w.WriteHeader(http.StatusNoContent)
 	})
+	api("/api/lan/verify", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "post only", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct{ IP, Channel string }
+		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128)).Decode(&body)
+		addr, parseErr := netip.ParseAddr(body.IP)
+		if body.Channel == "" {
+			body.Channel = "lan"
+		}
+		if err != nil || parseErr != nil || !pairingEndpoint(addr, body.Channel) {
+			http.Error(w, "invalid local device", http.StatusBadRequest)
+			return
+		}
+		if !h.hasPairingDevice(addr, body.Channel) {
+			http.Error(w, "local device not found", http.StatusNotFound)
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 4*time.Second)
+		defer cancel()
+		pin, err := proxies.probeKey(ctx, addr.String())
+		if err != nil {
+			http.Error(w, "local device not reachable", http.StatusBadGateway)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]string{"pin": pin})
+	})
 	api("/api/lan/pair", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "post only", http.StatusMethodNotAllowed)
 			return
 		}
-		var body struct{ Invitation string }
-		err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body)
-		invite, parseErr := parseLANInvite(body.Invitation)
-		if err != nil || parseErr != nil {
+		var body struct {
+			Invitation string
+			IP         string
+			Code       string
+			Pin        string
+			Channel    string
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body); err != nil {
 			http.Error(w, "invalid local invitation", http.StatusBadRequest)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 6*time.Second)
 		defer cancel()
-		p, err := proxies.pairLANInvite(ctx, invite, device())
+		channel := body.Channel
+		if channel == "" {
+			channel = "lan"
+		}
+		var invite lanInvite
+		var err error
+		if body.Invitation != "" && body.IP == "" && body.Code == "" && body.Pin == "" {
+			invite, err = parseDeviceInvite(body.Invitation, channel)
+			if err != nil {
+				http.Error(w, "invalid local invitation", http.StatusBadRequest)
+				return
+			}
+		} else if body.Invitation == "" {
+			addr, parseErr := netip.ParseAddr(body.IP)
+			if parseErr != nil || !pairingEndpoint(addr, channel) || !validPairingCode(body.Code) ||
+				!isValidSha256Hex(body.Pin) || body.Pin != strings.ToLower(body.Pin) {
+				http.Error(w, "invalid pairing codes", http.StatusBadRequest)
+				return
+			}
+			if !h.hasPairingDevice(addr, channel) {
+				http.Error(w, "local device not found", http.StatusNotFound)
+				return
+			}
+			invite = lanInvite{ip: addr.String(), pin: body.Pin, code: body.Code, manual: true}
+		} else {
+			http.Error(w, "invalid local invitation", http.StatusBadRequest)
+			return
+		}
+		if channel == "tailscale" && !h.hasPhone(invite.ip) {
+			http.Error(w, "Tailscale device not found", http.StatusNotFound)
+			return
+		}
+		invite.localOnly = body.Channel != ""
+		p, err := proxies.pairInvite(ctx, invite, device())
 		if err != nil {
+			if errors.Is(err, errLANKeyMismatch) {
+				http.Error(w, "verification code differs", http.StatusPreconditionFailed)
+				return
+			}
 			http.Error(w, "unverified local device", http.StatusBadGateway)
 			return
 		}
-		h.rememberLAN(p)
+		if p.Route == "accountless" {
+			h.rememberAccountless(p)
+		} else if p.Route == "lan" {
+			h.rememberLAN(p)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(p)
+	})
+	api("/api/tailcat/invite", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || proxies.accountless == nil {
+			http.Error(w, "not supported", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct{ Invitation, ID, Via, Action string }
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+			http.Error(w, "invalid pairing request", http.StatusBadRequest)
+			return
+		}
+		switch body.Action {
+		case "start":
+			invite, err := parseTailcatInvitation(body.Invitation)
+			if err != nil || (body.Via != "qr" && body.Via != "code") {
+				http.Error(w, "invalid invitation", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(proxies.startTailcatPairing(invite, device(), body.Via))
+		case "status":
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(proxies.tailcatPairing.status(body.ID))
+		case "cancel":
+			if body.ID != "" {
+				proxies.tailcatPairing.stop(body.ID)
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			http.Error(w, "invalid pairing request", http.StatusBadRequest)
+		}
 	})
 	api("/api/connect", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -814,7 +935,8 @@ func shellHandler(h *hub, key, shellHost, shellOrigin string, proxies *proxySet,
 			json.NewEncoder(w).Encode(map[string]any{"error": err.Error()})
 			return
 		}
-		if body.Retry || !h.hasPhone(body.IP) {
+		id, _ := netip.ParseAddr(strings.TrimSpace(body.IP))
+		if body.Retry || !h.hasPhone(body.IP) || accountlessPrefix.Contains(id) {
 			ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 			defer cancel()
 			proxies.reroute(ctx, body.IP)
@@ -957,6 +1079,7 @@ type phone struct {
 	IP          string `json:"ip"`
 	Online      bool   `json:"online"`
 	Route       string `json:"route,omitempty"`
+	TailcatPath string `json:"tailcatPath,omitempty"`
 	DisplayName string `json:"displayName,omitempty"`
 	Model       string `json:"model,omitempty"`
 }
@@ -1057,8 +1180,14 @@ func watchTailnet(ctx context.Context, readStatus func(context.Context) (*ipnsta
 			phase := state["state"]
 			// Tailscale may still report Running with its previous peer map while its map stream reconnects.
 			ready = phase != "starting" && (phase != "running" || status.Self != nil && status.Self.Online)
-			if phase == "running" {
+			if phase == "running" && status.Self != nil && status.Self.UserID != 0 &&
+				(status.Self.Tags == nil || status.Self.Tags.Len() == 0) {
 				for _, p := range status.Peer {
+					// The Android transport accepts personal devices owned by the same user.
+					if p.UserID != status.Self.UserID || p.ShareeNode || p.AltSharerUserID != 0 ||
+						(p.Tags != nil && p.Tags.Len() != 0) {
+						continue
+					}
 					if !strings.HasPrefix(strings.ToLower(p.HostName), "dd-remote-") || isController(p.HostName) {
 						continue
 					}
@@ -1173,12 +1302,15 @@ func (p *proxy) consumeAuthCode(got string) bool {
 
 // Tailscale can discover a direct path while the page is already loading over DERP.
 // Coalesce the page launch and control-socket retries for the same phone.
-func (p *proxy) probePath(server *tsnet.Server, networkChanged bool) {
+func (p *proxy) probePath(ps *proxySet, networkChanged bool) {
 	now := time.Now()
 	p.mu.Lock()
 	ip, _ := netip.ParseAddr(p.target.Hostname())
-	if server == nil || !tsaddr.IsTailscaleIP(ip) || p.probeRunning ||
-		(networkChanged && p.active == 0) || (!networkChanged && now.Before(p.nextProbe)) {
+	tailcat := ps.accountless != nil && accountlessPrefix.Contains(ip)
+	tailnet := ps.server != nil && tsaddr.IsTailscaleIP(ip)
+	if (!tailcat && !tailnet) || p.probeRunning ||
+		((networkChanged || tailcat) && p.active == 0) ||
+		(!networkChanged && now.Before(p.nextProbe)) {
 		p.mu.Unlock()
 		return
 	}
@@ -1192,12 +1324,16 @@ func (p *proxy) probePath(server *tsnet.Server, networkChanged bool) {
 			p.probeRunning = false
 			p.mu.Unlock()
 		}()
-		client, err := server.LocalClient()
+		ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
+		defer cancel()
+		if tailcat {
+			ps.accountless.probePath(ctx, ip.String())
+			return
+		}
+		client, err := ps.server.LocalClient()
 		if err != nil {
 			return
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
-		defer cancel()
 		probeDirectPath(ctx, time.Second, func(ctx context.Context) (*ipnstate.PingResult, error) {
 			return client.Ping(ctx, ip, tailcfg.PingDisco)
 		})
@@ -1205,7 +1341,7 @@ func (p *proxy) probePath(server *tsnet.Server, networkChanged bool) {
 }
 
 // Recheck relayed sessions even when the WebSocket survives the other device switching networks.
-func (p *proxy) watchPath(ctx context.Context, server *tsnet.Server) {
+func (p *proxy) watchPath(ctx context.Context, ps *proxySet) {
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	for {
@@ -1213,50 +1349,67 @@ func (p *proxy) watchPath(ctx context.Context, server *tsnet.Server) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
-			p.probePath(server, false)
+			p.probePath(ps, false)
 		}
 	}
 }
 
-func probeDirectPath(ctx context.Context, interval time.Duration, ping func(context.Context) (*ipnstate.PingResult, error)) {
+func probeDirectPath(ctx context.Context, interval time.Duration, ping func(context.Context) (*ipnstate.PingResult, error)) string {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
+	path := ""
 	for ctx.Err() == nil {
 		probe, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 		result, err := ping(probe)
 		cancel()
-		if err == nil && result != nil && result.Err == "" && result.Endpoint != "" {
-			return
+		if err == nil && result != nil && result.Err == "" {
+			if result.Endpoint != "" {
+				return "direct"
+			}
+			if result.DERPRegionID != 0 {
+				path = "derp"
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return
+			return path
 		case <-tick.C:
 		}
 	}
+	return path
 }
 
 type proxySet struct {
-	mu          sync.Mutex
-	dir         string
-	server      *tsnet.Server
-	dialFn      func(ctx context.Context, network, addr string) (net.Conn, error)
-	byIP        map[netip.Addr]*proxy
-	hub         *hub
-	tokens      *tokenStore
-	shellOrigin string
-	closed      bool
-	pins        map[string]string // Immutable between writes, accessed under mu.
-	ports       map[string]int    // Retains each page's browser storage, accessed under mu.
-	selected    netip.Addr        // The last tunnel opened by the controller window.
+	mu             sync.Mutex
+	dir            string
+	server         *tsnet.Server
+	dialFn         func(ctx context.Context, network, addr string) (net.Conn, error)
+	byIP           map[netip.Addr]*proxy
+	hub            *hub
+	tokens         *tokenStore
+	shellOrigin    string
+	accountless    *accountlessStore
+	tailcatPairing tailcatPairing
+	closed         bool
+	pins           map[string]string // Immutable between writes, accessed under mu.
+	ports          map[string]int    // Retains each page's browser storage, accessed under mu.
+	selected       netip.Addr        // The last tunnel opened by the controller window.
 }
 
 func (ps *proxySet) dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	if ps.dialFn != nil {
 		return ps.dialFn(ctx, network, addr)
 	}
-	if endpoint, err := netip.ParseAddrPort(addr); err == nil && lanAddress(endpoint.Addr()) {
-		return dialLan(ctx, network, addr)
+	if endpoint, err := netip.ParseAddrPort(addr); err == nil {
+		if lanAddress(endpoint.Addr()) {
+			return dialLan(ctx, network, addr)
+		}
+		if accountlessPrefix.Contains(endpoint.Addr()) {
+			if ps.accountless == nil || network != "tcp" || strconv.Itoa(int(endpoint.Port())) != phonePort {
+				return nil, errors.New("invalid accountless endpoint")
+			}
+			return ps.accountless.dial(ctx, endpoint.Addr().String(), endpoint.Port())
+		}
 	}
 	return ps.server.Dial(ctx, network, addr)
 }
@@ -1384,7 +1537,7 @@ func (ps *proxySet) networkChanged() {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 	for _, p := range ps.byIP {
-		p.probePath(ps.server, true)
+		p.probePath(ps, true)
 	}
 }
 
@@ -1396,6 +1549,10 @@ func (p *proxy) close() {
 }
 
 func (ps *proxySet) closeAll() {
+	ps.tailcatPairing.stop("")
+	if ps.accountless != nil {
+		defer ps.accountless.resetClients(true)
+	}
 	ps.mu.Lock()
 	ps.closed = true
 	list := ps.byIP
@@ -1494,9 +1651,13 @@ func (ps *proxySet) listen(ip string) (net.Listener, error) {
 	}
 }
 
+func phoneEndpoint(addr netip.Addr) bool {
+	return tsaddr.IsTailscaleIP(addr) || lanAddress(addr) || accountlessPrefix.Contains(addr)
+}
+
 func phoneTarget(ip string) (netip.Addr, *url.URL, error) {
 	addr, err := netip.ParseAddr(ip)
-	if err != nil || addr.Zone() != "" || !(tsaddr.IsTailscaleIP(addr) || lanAddress(addr)) {
+	if err != nil || addr.Zone() != "" || !phoneEndpoint(addr) {
 		return netip.Addr{}, nil, errors.New("invalid device address")
 	}
 	return addr, &url.URL{Scheme: "https", Host: net.JoinHostPort(addr.String(), phonePort)}, nil
@@ -1516,7 +1677,7 @@ func (ps *proxySet) open(ip, name string) (int, string, error) {
 	}
 	if p, ok := ps.byIP[addr]; ok {
 		ps.selectProxy(addr, p)
-		p.probePath(ps.server, false)
+		p.probePath(ps, false)
 		return p.port, p.issueAuthCode(), nil
 	}
 	ln, err := ps.listen(ip)
@@ -1589,7 +1750,7 @@ func (ps *proxySet) open(ip, name string) (int, string, error) {
 	p.port, p.secret, p.transport = port, secret, transport
 	ps.byIP[addr] = p
 	ps.selectProxy(addr, p)
-	p.probePath(ps.server, false)
+	p.probePath(ps, false)
 	inner := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ps.mu.Lock()
 		if ps.byIP[addr] != p {
@@ -1616,9 +1777,9 @@ func (ps *proxySet) open(ip, name string) (int, string, error) {
 				p.active--
 				p.mu.Unlock()
 			}()
-			if ps.server != nil {
-				p.probePath(ps.server, false)
-				go p.watchPath(r.Context(), ps.server)
+			if ps.server != nil || ps.accountless != nil {
+				p.probePath(ps, false)
+				go p.watchPath(r.Context(), ps)
 			}
 		}
 		rp.ServeHTTP(w, r)
@@ -1674,7 +1835,7 @@ func (ps *proxySet) allPins() []pinnedPhone {
 // resetPin updates an address binding or forgets the device across all of its verified addresses.
 func (ps *proxySet) resetPin(ip, newPin string, forget bool) error {
 	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
-	if err != nil || addr.Zone() != "" || !(tsaddr.IsTailscaleIP(addr) || lanAddress(addr)) {
+	if err != nil || addr.Zone() != "" || !phoneEndpoint(addr) {
 		return errors.New("invalid device address")
 	}
 	norm := addr.String()
@@ -1727,6 +1888,18 @@ func (ps *proxySet) resetPin(ip, newPin string, forget bool) error {
 	for _, p := range closing {
 		p.close()
 	}
+	if forget && ps.accountless != nil {
+		for _, removed := range affected {
+			if accountlessPrefix.Contains(removed) {
+				if err := ps.accountless.put(removed.String(), accountlessPeer{}); err != nil {
+					return err
+				}
+				if ps.hub != nil {
+					ps.hub.rememberAccountless(phone{IP: removed.String()})
+				}
+			}
+		}
+	}
 	if ps.hub != nil {
 		for _, addr := range affected {
 			ip := addr.String()
@@ -1753,7 +1926,7 @@ func (ps *proxySet) writeToken(ip, expected, token string) error {
 // pinFor returns the verified SHA-256 hex of the phone's TLS public key (SPKI), or empty if not yet seen.
 func (ps *proxySet) pinFor(ip string) string {
 	addr, err := netip.ParseAddr(strings.TrimSpace(ip))
-	if err != nil || addr.Zone() != "" || !(tsaddr.IsTailscaleIP(addr) || lanAddress(addr)) {
+	if err != nil || addr.Zone() != "" || !phoneEndpoint(addr) {
 		return ""
 	}
 	norm := addr.String()

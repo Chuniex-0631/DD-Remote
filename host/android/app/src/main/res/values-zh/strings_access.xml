@@ -2,10 +2,10 @@
 <!-- Strings for the shell-identity setup and the wireless debugging pairing pages. -->
 <resources>
     <string name="access_network_debugging">网络调试</string>
-    <string name="access_network_desc">Android 设备已开启 ADB 端口时，DD远程 会自动查找。端口可以由 adb tcpip 或系统配置开启。需要授权时，请在 Android 设备上确认。</string>
-    <string name="access_network_hint">Android 设备已开启 ADB 端口？DD远程 会自动查找</string>
+    <string name="access_network_desc">自动查找本机已开启的 ADB 端口。查找不到时可手动填写；如有系统提示，请在本机确认授权。</string>
+    <string name="access_network_hint">使用本机已开启的 ADB 端口</string>
     <string name="access_root">Root</string>
-    <string name="access_root_desc">DD远程 通过 Root 管理器（Magisk、KernelSU、APatch）取得所需的授权。Android 设备重启后，它能自己恢复，不用再手动处理。</string>
+    <string name="access_root_desc">通过 Root 管理器授权。若远程控制和 Root 授权仍有效，重启后可尝试自动恢复。</string>
     <string name="access_shizuku">Shizuku</string>
     <string name="access_shizuku_desc">由 Shizuku 给 DD远程 所需的授权。先启动 Shizuku，再在里面允许 DD远程。</string>
     <string name="access_shizuku_hint">启动 Shizuku 后，在里面允许 DD远程 使用</string>
@@ -30,7 +30,7 @@
     <string name="error_root">DD远程 无法取得 Root。请在 Root 管理器的超级用户列表中允许 DD远程，再返回这里。</string>
     <string name="error_root_shell">DD远程 已取得 Root，但未能切换到 Android 的 shell 身份。请重试，或改用无线调试。</string>
     <string name="error_shizuku">Shizuku 没有运行，或还没允许 DD远程 使用。请打开 Shizuku，启动它并允许 DD远程。</string>
-    <string name="network_adb_after_reboot">重启后，只有 Android 设备重新开启了 ADB 端口，DD远程 才能连上。</string>
+    <string name="network_adb_after_reboot">重启后若 ADB 端口已关闭，需要重新开启。</string>
     <string name="network_adb_authorization_needed">此连接需要 Android 授权。继续后请在系统弹窗中点「允许」。</string>
     <string name="network_adb_automatic">自动查找</string>
     <string name="network_adb_checking">正在检查本机 ADB 连接…</string>

@@ -4,8 +4,6 @@
     <string name="remote_input_selected">已选用</string>
     <string name="remote_input_select">请选择键盘</string>
     <string name="remote_input_disabled">未启用</string>
-    <string name="ui_setup_remote_input">远程输入</string>
-    <string name="ui_setup_remote_input_note">在 Android 系统里启用并选用 DD远程键盘，即可从控制端输入中文和表情。部分应用需要手动点控制端的键盘按钮。</string>
     <string name="app_name">DD远程</string>
     <string name="tailnet_sign_out">退出 Tailscale 登录</string>
     <string name="tailnet_sign_out_note">这台 Android 设备会退出当前的 Tailscale 账号。退出后，要用和其他设备相同的账号重新登录，才能互相找到。</string>
@@ -75,4 +73,10 @@
     <string name="privacy_used_text">在 DD远程 的虚拟屏幕上使用了 %1$s。</string>
     <string name="privacy_used_text_devices">在 DD远程 的虚拟屏幕上使用了 %1$s，由 %2$s 操作。</string>
     <string name="privacy_close_app">关闭应用</string>
+    <string name="accountless_title">免登录</string>
+    <string name="accountless_note">通过 Tailcat 跨网配对和连接，无需账号。</string>
+    <string name="accountless_starting">正在连接中继…</string>
+    <string name="accountless_unavailable">Tailcat 暂不可用，可检查网络或改用其他连接方式。</string>
+    <string name="accountless_ready">已就绪，可在配对时开通跨网。</string>
+    <string name="accountless_waiting">开启远程后自动启动。</string>
 </resources>

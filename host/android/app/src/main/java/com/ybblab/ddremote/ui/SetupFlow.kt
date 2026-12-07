@@ -10,14 +10,12 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -25,7 +23,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -37,8 +37,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ybblab.ddremote.NotificationGate
 import com.ybblab.ddremote.R
 import com.ybblab.ddremote.RemoteApp
+import com.ybblab.ddremote.RemoteService
 import com.ybblab.ddremote.tailnet.TailnetManager
 import com.ybblab.ddremote.tailnet.TailnetState
 import com.ybblab.ddremote.ui.icons.RemoteIcons
@@ -57,93 +59,110 @@ import com.ybblab.ddremote.ui.theme.StatusWarning
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-const val SETUP_STEPS = 5
+private const val SETUP_STEPS = 5
 
-// Shared vertical and horizontal rhythm for every guided setup page so headings, cards, notes,
-// step indicators and bottom buttons align cleanly along one 20dp grid.
-internal val SETUP_PADDING = 20.dp
-internal val SETUP_TOP_PADDING = 8.dp
-internal val SETUP_BUTTON_HEIGHT = 46.dp
+internal val SETUP_PADDING = 24.dp
+internal val SETUP_TOP_PADDING = 22.dp
+internal val SETUP_BUTTON_HEIGHT = 44.dp
+internal val SETUP_LABEL_SIZE = 14.sp
+internal val SETUP_BODY_SIZE = 13.sp
 
-/** Compact step progress pinned to the top app bar's trailing edge, aligned with the 20dp page grid. */
+/** Keep navigation, progress and the content grid aligned throughout onboarding. */
 @Composable
-internal fun SetupStepIndicator(step: Int) {
-    Row(
-        modifier = Modifier.padding(end = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        repeat(SETUP_STEPS) { i ->
-            val current = i + 1 == step
-            val done = i + 1 < step
-            val width by animateDpAsState(
-                targetValue = if (current) 16.dp else 5.dp,
-                animationSpec = tween(220),
-                label = "stepDotW",
-            )
-            Box(
-                Modifier
-                    .size(width = width, height = 5.dp)
-                    .clip(CircleShape)
-                    .background(
-                        when {
-                            current -> Ink.primary
-                            done -> Ink.primary.copy(alpha = 0.48f)
-                            else -> Ink.primary.copy(alpha = 0.16f)
+internal fun SetupScaffold(
+    onBack: (() -> Unit)? = null,
+    step: Int? = null,
+    bottomBar: @Composable () -> Unit = {},
+    content: @Composable (PaddingValues) -> Unit,
+) {
+    // Keep the approved white canvas local to the guide, including its action dock.
+    MaterialTheme(colorScheme = MaterialTheme.colorScheme.copy(background = MaterialTheme.colorScheme.surface)) {
+        Scaffold(
+            topBar = {
+                Column(Modifier.statusBarsPadding().padding(horizontal = SETUP_PADDING)) {
+                    if (onBack != null) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            TextButton(
+                                onClick = onBack,
+                                modifier = Modifier.heightIn(min = 48.dp),
+                                contentPadding = PaddingValues(end = 12.dp),
+                            ) {
+                                Icon(RemoteIcons.ArrowBack, null, Modifier.size(16.dp), tint = Ink.primary)
+                                Spacer(Modifier.width(5.dp))
+                                Text(stringResource(R.string.action_back), fontSize = SETUP_BODY_SIZE, color = Ink.primary)
+                            }
+                            if (step != null) Text(
+                                stringResource(R.string.ui_step_count, step, SETUP_STEPS),
+                                fontSize = SETUP_BODY_SIZE, color = Ink.secondary,
+                                style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
+                            )
                         }
-                    )
-            )
-        }
-        Text(
-            stringResource(R.string.ui_step_count, step, SETUP_STEPS),
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                fontFeatureSettings = "tnum",
-            ),
-            color = Ink.secondary,
-            modifier = Modifier.padding(start = 8.dp),
+                    }
+                    if (step != null) Row(
+                        Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        repeat(SETUP_STEPS) { index ->
+                            Box(Modifier.weight(1f).height(2.dp).clip(CircleShape)
+                                .background(if (index < step) Ink.primary else MaterialTheme.colorScheme.outlineVariant))
+                        }
+                    }
+                }
+            },
+            bottomBar = bottomBar,
+            content = content,
         )
     }
 }
 
-/** A step page's top: a quiet step label, a clear page title, and a short one- or two-line summary. */
 @Composable
-fun StepHeader(step: Int, name: String, title: String, description: String) {
-    Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-        Text(
-            stringResource(R.string.ui_step_label, step, name),
-            style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 12.5.sp,
-                lineHeight = 17.sp,
-                fontWeight = FontWeight.Medium,
-            ),
-            color = Ink.secondary,
-        )
-        Text(
-            title,
-            style = MaterialTheme.typography.headlineLarge.copy(
-                fontSize = 22.sp,
-                lineHeight = 29.sp,
-                letterSpacing = (-0.3).sp,
-                lineBreak = LineBreak.Heading,
-            ),
-            color = Ink.primary,
-            modifier = Modifier.padding(top = 6.dp),
-        )
-        Text(
-            emphasizeAppName(description),
-            style = MaterialTheme.typography.bodyMedium.copy(
-                fontSize = 13.5.sp,
-                lineHeight = 20.sp,
-            ),
-            color = Ink.secondary,
-            modifier = Modifier.padding(top = 8.dp),
+internal fun StepHeader(title: String, description: String? = null) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 22.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(title, modifier = Modifier.semantics { heading() },
+            fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, color = Ink.primary)
+        if (description != null) Text(
+            emphasizeAppName(description), fontSize = SETUP_BODY_SIZE, lineHeight = 20.sp, color = Ink.secondary,
         )
     }
 }
 
-/** Flush-aligned group heading for guided setup pages, sitting cleanly on the 20dp grid. */
+@Composable
+internal fun SetupOption(
+    title: String,
+    description: String,
+    icon: ImageVector,
+    onClick: (() -> Unit)? = null,
+    status: String? = null,
+) {
+    ListRow(
+        title, description, leading = { SetupIcon(icon) }, onClick = onClick,
+        titleStyle = MaterialTheme.typography.bodyMedium.copy(fontSize = SETUP_LABEL_SIZE, lineHeight = 20.sp),
+        subtitleStyle = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, lineHeight = 17.sp),
+        minHeight = 50.dp,
+    ) {
+        if (status != null) Text(
+            status,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            color = Ink.secondary,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 6.dp).widthIn(max = 78.dp),
+        )
+        if (onClick != null) Chevron()
+    }
+}
+
+@Composable
+internal fun SetupIcon(icon: ImageVector) {
+    IconTile(icon, size = 28.dp, symbolSize = 15.dp)
+}
+
+/** Flush-aligned group heading for guided setup pages, aligned to the setup content. */
 @Composable
 internal fun SetupGroupTitle(
     title: String,
@@ -157,11 +176,11 @@ internal fun SetupGroupTitle(
         Text(
             title,
             style = MaterialTheme.typography.bodySmall.copy(
-                fontSize = 12.5.sp,
-                lineHeight = 17.sp,
-                fontWeight = FontWeight.Medium,
+                fontSize = 12.sp,
+                lineHeight = 18.sp,
+                fontWeight = FontWeight.SemiBold,
             ),
-            color = Ink.secondary,
+            color = Ink.primary,
             modifier = Modifier.weight(1f),
         )
         trailing()
@@ -170,11 +189,11 @@ internal fun SetupGroupTitle(
 
 /** Flush-aligned explanatory note beneath a card in guided setup pages. */
 @Composable
-internal fun SetupFooter(text: String, warning: Boolean = false, modifier: Modifier = Modifier) {
+internal fun SetupFooter(text: String, modifier: Modifier = Modifier, warning: Boolean = false) {
     Text(
         if (warning) androidx.compose.ui.text.AnnotatedString(text) else emphasizeAppName(text),
         style = MaterialTheme.typography.bodySmall.copy(
-            fontSize = 12.5.sp,
+            fontSize = 12.sp,
             lineHeight = 18.sp,
         ),
         color = if (warning) StatusWarning else Ink.secondary,
@@ -208,6 +227,7 @@ internal fun SetupBottomBar(
             horizontalPadding = SETUP_PADDING,
             height = SETUP_BUTTON_HEIGHT,
             includeNavPadding = false,
+            labelSize = SETUP_LABEL_SIZE,
             onClick = onPrimary,
         )
         if (secondaryText != null && onSecondary != null) {
@@ -218,144 +238,37 @@ internal fun SetupBottomBar(
     }
 }
 
-/** The app's icon and its name. */
-@Composable
-fun Brand(large: Boolean = false) {
-    val icon = rememberAppIcon()
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        icon?.let {
-            Image(
-                it,
-                null,
-                Modifier
-                    .size(if (large) 44.dp else 34.dp)
-                    .clip(AppShapes.Large)
-                    .border(0.5.dp, Ink.cardBorder, AppShapes.Large),
-            )
-        }
-        Spacer(Modifier.width(if (large) 12.dp else 10.dp))
-        Text(
-            stringResource(R.string.app_name),
-            style = MaterialTheme.typography.titleLarge.copy(
-                fontSize = if (large) 17.sp else 15.5.sp,
-                lineHeight = if (large) 22.sp else 20.sp,
-                fontWeight = FontWeight.SemiBold,
-            ),
-            color = Ink.primary,
-        )
-    }
-}
-
-/** The first page on a new install: balanced editorial spacing, crisp hierarchy, and restrained device strip. */
+/** Welcome uses the installed app icon and a short introduction. */
 @Composable
 fun WelcomeScreen(onStart: () -> Unit) {
-    SubScreen("", onBack = null, bottomBar = {
+    SetupScaffold(bottomBar = {
         SetupBottomBar(primaryText = stringResource(R.string.ui_welcome_start), onPrimary = onStart)
     }) { padding ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(padding)) {
-            val minHeight = maxHeight
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .heightIn(min = minHeight)
-                    .padding(horizontal = SETUP_PADDING),
-            ) {
-                Spacer(Modifier.weight(0.85f).heightIn(min = 24.dp))
-                Brand(large = true)
-                Text(
-                    stringResource(R.string.ui_welcome_title),
-                    style = MaterialTheme.typography.headlineLarge.copy(
-                        fontSize = 24.sp,
-                        lineHeight = 32.sp,
-                        letterSpacing = (-0.4).sp,
-                        lineBreak = LineBreak.Heading,
-                    ),
-                    color = Ink.primary,
-                    modifier = Modifier.padding(top = 24.dp),
-                )
-                Text(
-                    stringResource(R.string.ui_welcome_body),
-                    style = MaterialTheme.typography.bodyMedium.copy(
-                        fontSize = 14.sp,
-                        lineHeight = 21.sp,
-                    ),
-                    color = Ink.secondary,
-                    modifier = Modifier.padding(top = 10.dp),
-                )
-                Surface(
-                    shape = AppShapes.Large,
-                    color = Ink.fill,
-                    border = BorderStroke(0.5.dp, Ink.cardBorder),
-                    modifier = Modifier.fillMaxWidth().padding(top = 20.dp),
-                ) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(vertical = 11.dp, horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        val kinds = listOf(
-                            RemoteIcons.Laptop to R.string.ui_kind_computer,
-                            RemoteIcons.Tablet to R.string.ui_kind_tablet,
-                            RemoteIcons.Smartphone to R.string.ui_kind_phone,
-                        )
-                        kinds.forEachIndexed { index, (icon, name) ->
-                            if (index > 0) {
-                                Box(Modifier.width(0.5.dp).height(14.dp).background(MaterialTheme.colorScheme.outlineVariant))
-                            }
-                            Row(
-                                Modifier.weight(1f),
-                                horizontalArrangement = Arrangement.Center,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(icon, null, tint = Ink.primary, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    stringResource(name),
-                                    style = MaterialTheme.typography.bodySmall.copy(
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                    ),
-                                    color = Ink.primary,
-                                )
-                            }
-                        }
-                    }
-                }
-                Column(Modifier.padding(top = 30.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                    WelcomeFeature(RemoteIcons.Layers, R.string.ui_feature_private_title, R.string.ui_feature_private_desc)
-                    WelcomeFeature(RemoteIcons.Bolt, R.string.ui_feature_direct_title, R.string.ui_feature_direct_desc)
-                    WelcomeFeature(RemoteIcons.Shield, R.string.ui_feature_yours_title, R.string.ui_feature_yours_desc)
-                }
-                Spacer(Modifier.weight(1.35f).heightIn(min = 24.dp))
+        Column(Modifier.padding(padding).verticalScroll(rememberScrollState())
+            .padding(horizontal = SETUP_PADDING, vertical = 32.dp)) {
+            val icon = rememberAppIcon()
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                icon?.let { Image(it, null, Modifier.size(38.dp)) }
+                Text(stringResource(R.string.ui_onboarding_brand), fontSize = SETUP_LABEL_SIZE,
+                    fontWeight = FontWeight.SemiBold, color = Ink.primary)
+            }
+            Spacer(Modifier.height(30.dp))
+            StepHeader(stringResource(R.string.ui_welcome_title), stringResource(R.string.ui_welcome_body))
+            Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+                WelcomeDetail(RemoteIcons.Smartphone, R.string.ui_feature_private_title, R.string.ui_feature_private_desc)
+                WelcomeDetail(RemoteIcons.Shield, R.string.ui_feature_yours_title, R.string.ui_feature_yours_desc)
             }
         }
     }
 }
 
 @Composable
-private fun WelcomeFeature(icon: ImageVector, title: Int, desc: Int) {
-    Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        Surface(
-            modifier = Modifier.padding(top = 2.dp).size(34.dp),
-            shape = AppShapes.Control,
-            color = Ink.fill,
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(icon, null, tint = Ink.primary, modifier = Modifier.size(17.dp))
-            }
-        }
-        Column(Modifier.weight(1f)) {
-            Text(
-                stringResource(title),
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp, lineHeight = 20.sp),
-                color = Ink.primary,
-            )
-            Text(
-                stringResource(desc),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 19.sp),
-                color = Ink.secondary,
-                modifier = Modifier.padding(top = 3.dp),
-            )
+private fun WelcomeDetail(icon: ImageVector, title: Int, description: Int) {
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        SetupIcon(icon)
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(stringResource(title), fontSize = SETUP_LABEL_SIZE, fontWeight = FontWeight.Medium, color = Ink.primary)
+            Text(stringResource(description), fontSize = 12.sp, lineHeight = 18.sp, color = Ink.secondary)
         }
     }
 }
@@ -363,63 +276,108 @@ private fun WelcomeFeature(icon: ImageVector, title: Int, desc: Int) {
 @Composable
 internal fun NumberedLine(number: Int, text: String) {
     Row(verticalAlignment = Alignment.Top) {
-        Box(Modifier.size(22.dp).background(Ink.fill, CircleShape), contentAlignment = Alignment.Center) {
-            Text(number.toString(), style = MaterialTheme.typography.labelMedium, color = Ink.secondary)
+        Box(Modifier.size(18.dp).background(Ink.fill, CircleShape), contentAlignment = Alignment.Center) {
+            Text(number.toString(), fontSize = 11.sp, color = Ink.secondary)
         }
         Spacer(Modifier.width(10.dp))
-        Text(emphasizeAppName(text), style = MaterialTheme.typography.bodyMedium, color = Ink.primary, modifier = Modifier.padding(top = 1.dp))
+        Text(emphasizeAppName(text), fontSize = SETUP_BODY_SIZE, lineHeight = 19.sp, color = Ink.secondary, modifier = Modifier.padding(top = 1.dp))
     }
 }
 
-/** Tailscale setup with the same login choices available in connection settings. */
+private enum class SetupConnection { LAN, TAILSCALE, TAILCAT }
+
 @Composable
-fun TailnetScreen(app: RemoteApp, onBack: () -> Unit, onNext: () -> Unit) {
-    val state by app.tailnet.state.collectAsStateWithLifecycle()
-    val running = state.status == TailnetState.Status.RUNNING
-    SubScreen(
-        title = "",
-        onBack = onBack,
-        actions = { SetupStepIndicator(2) },
-        bottomBar = {
-            SetupBottomBar(
-                primaryText = stringResource(if (running) R.string.ui_next else R.string.ui_tailnet_skip),
-                filled = running,
-                onPrimary = onNext,
-            )
-        },
-    ) { padding ->
-        Column(
-            Modifier
-                .padding(padding)
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = SETUP_PADDING, vertical = SETUP_TOP_PADDING),
-        ) {
-            StepHeader(
-                step = 2,
-                name = stringResource(R.string.ui_step_name_tailnet),
-                title = stringResource(R.string.ui_remote_step_title),
-                description = stringResource(R.string.ui_tailnet_what_body),
-            )
-            SetupGroupTitle(stringResource(R.string.ui_tailnet_login_methods)) {
-                if (!running) {
-                    Text(
-                        stringResource(R.string.ui_tailnet_any_one),
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
-                        color = Ink.secondary,
-                    )
+fun ConnectionSetupScreen(app: RemoteApp, onBack: () -> Unit, onNext: () -> Unit) {
+    var selected by rememberSaveable { mutableStateOf<SetupConnection?>(null) }
+    val lan by app.lan.state.collectAsStateWithLifecycle()
+    val tailnet by app.tailnet.state.collectAsStateWithLifecycle()
+    val accountless by app.accountless.state.collectAsStateWithLifecycle()
+    var betaEnabled by rememberSaveable { mutableStateOf(app.accountless.enabled) }
+    var lanUnavailable by rememberSaveable { mutableStateOf(false) }
+    val goBack = { if (selected != null) selected = null else onBack() }
+    BackHandler(enabled = selected != null) { selected = null }
+    val running = tailnet.status == TailnetState.Status.RUNNING
+    val enabled = lan.enabled || running || betaEnabled
+
+    SetupScaffold(onBack = goBack, step = 2, bottomBar = {
+        SetupBottomBar(
+            primaryText = stringResource(when {
+                selected != null -> R.string.ui_done
+                enabled -> R.string.ui_next
+                else -> R.string.ui_tailnet_skip
+            }),
+            filled = selected != null || enabled,
+            onPrimary = { if (selected != null) selected = null else onNext() },
+        )
+    }) { padding ->
+        key(selected) {
+            Column(Modifier.padding(padding).verticalScroll(rememberScrollState())
+                .padding(horizontal = SETUP_PADDING, vertical = SETUP_TOP_PADDING)) {
+                when (selected) {
+                    null -> {
+                        StepHeader(stringResource(R.string.ui_remote_step_title), stringResource(R.string.ui_setup_connection_desc))
+                        Card {
+                            SetupOption(stringResource(R.string.lan_title), stringResource(R.string.ui_setup_lan_desc),
+                                RemoteIcons.Network, { selected = SetupConnection.LAN },
+                                stringResource(if (lan.enabled) R.string.ui_setup_connection_on else R.string.ui_setup_connection_off))
+                            SettingDivider()
+                            SetupOption(stringResource(R.string.ui_setup_tailscale_title), stringResource(R.string.ui_setup_tailscale_desc),
+                                RemoteIcons.Globe, { selected = SetupConnection.TAILSCALE }, tailnetStatusText(tailnet, app.tailnet.enabled))
+                            SettingDivider()
+                            SetupOption(stringResource(R.string.accountless_title), stringResource(R.string.ui_setup_tailcat_short),
+                                RemoteIcons.Link, { selected = SetupConnection.TAILCAT },
+                                stringResource(if (betaEnabled) R.string.ui_setup_connection_on else R.string.ui_setup_connection_off))
+                        }
+                        SetupFooter(stringResource(R.string.ui_setup_connection_skip_note))
+                    }
+                    SetupConnection.LAN -> {
+                        StepHeader(stringResource(R.string.lan_title), stringResource(R.string.lan_scope))
+                        Card {
+                            SettingRow(RemoteIcons.Network, stringResource(R.string.lan_title)) {
+                                RemoteSwitch(lan.enabled, onCheckedChange = { enabled ->
+                                    app.lan.setEnabled(enabled)
+                                    lanUnavailable = enabled && !app.lan.state.value.enabled
+                                })
+                            }
+                        }
+                        if (lanUnavailable && !lan.enabled) SetupFooter(stringResource(R.string.ui_setup_lan_unavailable), warning = true)
+                    }
+                    SetupConnection.TAILSCALE -> {
+                        StepHeader(stringResource(R.string.ui_setup_tailscale_title), stringResource(R.string.ui_setup_tailscale_desc))
+                        Card {
+                            if (running) SetupOption(stringResource(R.string.ui_tailnet_signed_in),
+                                stringResource(R.string.ui_tailnet_running_note), RemoteIcons.Globe)
+                            else TailnetSignInChoices(app.tailnet, tailnet)
+                        }
+                    }
+                    SetupConnection.TAILCAT -> {
+                        val status = when {
+                            accountless.status == TailnetState.Status.STARTING -> R.string.accountless_starting
+                            accountless.status == TailnetState.Status.ERROR || !app.accountless.available -> R.string.accountless_unavailable
+                            accountless.status == TailnetState.Status.RUNNING -> R.string.accountless_ready
+                            else -> R.string.accountless_waiting
+                        }
+                        StepHeader(stringResource(R.string.accountless_title), stringResource(R.string.accountless_note))
+                        Card {
+                            SettingRow(RemoteIcons.Link, stringResource(R.string.ui_setup_tailcat_enable)) {
+                                RemoteSwitch(betaEnabled, enabled = app.accountless.available, onCheckedChange = { enabled ->
+                                    betaEnabled = enabled
+                                    app.accountless.enabled = enabled
+                                    if (enabled && RemoteService.state == RemoteService.State.RUNNING) app.accountless.start()
+                                })
+                            }
+                        }
+                        if (betaEnabled || !app.accountless.available) SetupFooter(stringResource(status))
+                        SetupGroupTitle(stringResource(R.string.ui_setup_tailcat_how), Modifier.padding(top = 20.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            NumberedLine(1, stringResource(R.string.accountless_note))
+                            NumberedLine(2, stringResource(R.string.ui_setup_tailcat_direct))
+                            NumberedLine(3, stringResource(R.string.ui_setup_tailcat_relay))
+                        }
+                    }
                 }
+                Spacer(Modifier.height(16.dp))
             }
-            Card {
-                if (running) {
-                    ListRow(
-                        stringResource(R.string.ui_tailnet_row),
-                        subtitle = stringResource(R.string.ui_tailnet_signed_in),
-                        leading = { IconTile(RemoteIcons.Globe) },
-                    ) { DoneMark() }
-                } else TailnetSignInChoices(app.tailnet, state)
-            }
-            SetupFooter(stringResource(if (running) R.string.ui_tailnet_running_note else R.string.ui_tailnet_same_account))
-            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -517,10 +475,9 @@ fun NotificationSetupScreen(onBack: () -> Unit, onNext: () -> Unit) {
         asked = true
         ready = NotificationGate.ready(context)
     }
-    SubScreen(
-        title = "",
+    SetupScaffold(
         onBack = onBack,
-        actions = { SetupStepIndicator(4) },
+        step = 4,
         bottomBar = {
             SetupBottomBar(
                 primaryText = stringResource(
@@ -548,37 +505,18 @@ fun NotificationSetupScreen(onBack: () -> Unit, onNext: () -> Unit) {
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = SETUP_PADDING, vertical = SETUP_TOP_PADDING),
         ) {
-            StepHeader(
-                step = 4,
-                name = stringResource(R.string.ui_step_name_notifications),
-                title = stringResource(R.string.ui_setup_notifications_title),
-                description = stringResource(R.string.ui_setup_notifications_desc),
-            )
-            if (ready) {
-                Card {
-                    ListRow(
-                        stringResource(R.string.ui_setup_notifications_ready),
-                        leading = { IconTile(RemoteIcons.Notifications) },
-                    ) { DoneMark() }
+            StepHeader(stringResource(R.string.ui_setup_notifications_title), stringResource(R.string.ui_setup_notifications_desc))
+            Card(contentPadding = PaddingValues(12.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top) {
+                    SetupIcon(RemoteIcons.Notifications)
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(stringResource(R.string.ui_setup_notification_preview), fontSize = SETUP_LABEL_SIZE,
+                            fontWeight = FontWeight.Medium, color = Ink.primary)
+                        Text(stringResource(R.string.ui_setup_notifications_r1_desc), fontSize = 12.sp, color = Ink.secondary)
+                        Text(stringResource(R.string.ui_stop_remote), fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium, color = Ink.primary, modifier = Modifier.padding(top = 6.dp))
+                    }
                 }
-                Spacer(Modifier.height(22.dp))
-            }
-            SetupGroupTitle(stringResource(R.string.ui_setup_notifications_what))
-            InfoPanel {
-                InfoRuleItem(
-                    stringResource(R.string.ui_setup_notifications_r1_title),
-                    stringResource(R.string.ui_setup_notifications_r1_desc),
-                )
-                InfoPanelDivider()
-                InfoRuleItem(
-                    stringResource(R.string.ui_setup_notifications_r2_title),
-                    stringResource(R.string.ui_setup_notifications_r2_desc),
-                )
-                InfoPanelDivider()
-                InfoRuleItem(
-                    stringResource(R.string.ui_setup_notifications_r3_title),
-                    stringResource(R.string.ui_setup_notifications_r3_desc),
-                )
             }
             if (!ready) SetupFooter(stringResource(R.string.ui_setup_notifications_requirement))
             Spacer(Modifier.height(24.dp))
@@ -601,11 +539,10 @@ internal fun tailnetStatusText(state: TailnetState, enabled: Boolean): String = 
  * itself, as it does from here on whenever it can.
  */
 @Composable
-fun ReadyScreen(app: RemoteApp, onBack: () -> Unit, onOpenApps: () -> Unit, onDone: () -> Unit) {
-    SubScreen(
-        title = "",
+fun ReadyScreen(onBack: () -> Unit, onOpenApps: () -> Unit, onDone: () -> Unit) {
+    SetupScaffold(
         onBack = onBack,
-        actions = { SetupStepIndicator(5) },
+        step = 5,
         bottomBar = {
             SetupBottomBar(primaryText = stringResource(R.string.ui_start_using), onPrimary = onDone)
         },
@@ -616,55 +553,23 @@ fun ReadyScreen(app: RemoteApp, onBack: () -> Unit, onOpenApps: () -> Unit, onDo
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = SETUP_PADDING, vertical = SETUP_TOP_PADDING),
         ) {
-            StepHeader(
-                step = 5,
-                name = stringResource(R.string.ui_step_name_ready),
-                title = stringResource(R.string.ui_ready_title),
-                description = stringResource(R.string.ui_ready_desc),
-            )
-            SetupGroupTitle(stringResource(R.string.ui_apps_group))
+            StepHeader(stringResource(R.string.ui_ready_title), stringResource(R.string.ui_ready_desc))
+            SetupGroupTitle(stringResource(R.string.ui_setup_optional))
             Card {
-                ListRow(stringResource(R.string.ui_apps_row), leading = { IconTile(RemoteIcons.Apps) }, onClick = onOpenApps) {
-                    TrailingValue(appsScope(app)); Chevron()
-                }
+                SetupOption(stringResource(R.string.ui_apps_row), stringResource(R.string.ui_setup_apps_desc),
+                    RemoteIcons.Apps, onClick = onOpenApps)
+                SettingDivider()
+                val context = LocalContext.current
+                SetupOption(stringResource(R.string.ui_setup_keyboard_name), stringResource(R.string.ui_setup_keyboard_desc),
+                    RemoteIcons.MessageCheck, onClick = { com.ybblab.ddremote.RemoteInputMethod.openSettings(context) })
             }
-            SetupFooter(stringResource(R.string.ui_apps_note))
-            SetupGroupTitle(stringResource(R.string.ui_setup_remote_input), Modifier.padding(top = 24.dp))
-            Card { RemoteKeyboardSetting() }
-            SetupFooter(stringResource(R.string.ui_setup_remote_input_note))
             SetupGroupTitle(stringResource(R.string.ui_ready_on_other), Modifier.padding(top = 24.dp))
-            Card(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 4.dp)) {
-                TimelineStep(1, R.string.ui_ready_how1, R.string.ui_ready_how1_desc, last = false)
-                TimelineStep(2, R.string.ui_ready_how2, R.string.ui_ready_how2_desc, last = false)
-                TimelineStep(3, R.string.ui_ready_how3, R.string.ui_ready_how3_desc, last = true)
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                NumberedLine(1, stringResource(R.string.ui_ready_how1))
+                NumberedLine(2, stringResource(R.string.ui_ready_how2))
+                NumberedLine(3, stringResource(R.string.ui_ready_how3))
             }
-            Spacer(Modifier.height(24.dp))
-        }
-    }
-}
-
-/** One numbered step with a line down to the next. */
-@Composable
-private fun TimelineStep(number: Int, title: Int, desc: Int, last: Boolean) {
-    Row(Modifier.height(IntrinsicSize.Min)) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(24.dp).border(1.5.dp, Ink.primary, CircleShape), contentAlignment = Alignment.Center) {
-                Text(number.toString(), style = MaterialTheme.typography.labelLarge, color = Ink.primary)
-            }
-            if (!last) Box(Modifier.padding(vertical = 6.dp).width(1.dp).weight(1f).background(MaterialTheme.colorScheme.outlineVariant))
-        }
-        Column(Modifier.padding(start = 14.dp, bottom = if (last) 14.dp else 20.dp)) {
-            Text(
-                stringResource(title),
-                style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
-                color = Ink.primary,
-            )
-            Text(
-                stringResource(desc),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp, lineHeight = 18.sp),
-                color = Ink.secondary,
-                modifier = Modifier.padding(top = 3.dp),
-            )
+            Spacer(Modifier.height(16.dp))
         }
     }
 }

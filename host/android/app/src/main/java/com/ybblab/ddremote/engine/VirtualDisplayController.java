@@ -800,7 +800,7 @@ final class VirtualDisplayController {
                     pointerDown = false;
                     activeTouchDownUptimeMs = 0L;
                 }
-                return injected;
+                return injected || fail("touch injection refused");
             } catch (Throwable t) {
                 pointerDown = false;
                 activeTouchDownUptimeMs = 0L;
@@ -1075,15 +1075,15 @@ final class VirtualDisplayController {
             Object pm = resolveContext().getSystemService(Context.POWER_SERVICE);
             if (!hasIndependentDisplayGroup()) {
                 releaseWakeLock();
-                Boolean interactive = displayInteractive(pm);
-                return interactive != null ? interactive : ((android.os.PowerManager) pm).isInteractive();
+                // A shared power group can report the physical screen's state even while the virtual
+                // display stays on. Only try input on that virtual display and let Android dispatch it.
+                return isVirtualDisplayOn();
             }
             long now = SystemClock.uptimeMillis();
             if (now - lastInteractiveAtMs < INTERACTIVE_REUSE_MS) return true;
             refreshWakeLock(pm);
             for (int i = 0; i < INTERACTIVE_ATTEMPTS; i++) {
-                Boolean interactive = displayInteractive(pm);
-                if (interactive == null || interactive) {
+                if (isDisplayInteractive(pm)) {
                     lastInteractiveAtMs = SystemClock.uptimeMillis();
                     return true;
                 }
@@ -1100,11 +1100,17 @@ final class VirtualDisplayController {
     private boolean isInteractiveFast() {
         try {
             Object pm = resolveContext().getSystemService(Context.POWER_SERVICE);
-            Boolean b = displayInteractive(pm);
-            return b != null ? b : ((android.os.PowerManager) pm).isInteractive();
+            return hasIndependentDisplayGroup() ? isDisplayInteractive(pm) : isVirtualDisplayOn();
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    private boolean isVirtualDisplayOn() {
+        VirtualDisplay current = display;
+        if (current == null || displayId <= Display.DEFAULT_DISPLAY) return false;
+        Display target = current.getDisplay();
+        return target != null && target.getDisplayId() == displayId && target.getState() == Display.STATE_ON;
     }
 
     private boolean hasIndependentDisplayGroup() {
@@ -1148,11 +1154,11 @@ final class VirtualDisplayController {
         }
     }
 
-    private Boolean displayInteractive(Object pm) {
+    private boolean isDisplayInteractive(Object pm) {
         try {
             return (Boolean) pm.getClass().getMethod("isInteractive", int.class).invoke(pm, displayId);
         } catch (Throwable ignored) {
-            return null;
+            return isVirtualDisplayOn();
         }
     }
 

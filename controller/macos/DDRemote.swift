@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import AppKit
+import AVFoundation
+import ImageIO
 import LocalAuthentication
 import Darwin
 import Security
+import UniformTypeIdentifiers
+import Vision
 import WebKit
 
 private struct Strings {
@@ -30,6 +34,8 @@ private struct Strings {
     let missingCore: String
     let startCoreFailed: String
     let unlockReason: String
+    let scanCode: String
+    let scanGuide: String
 
     static func resolve(_ raw: String?) -> String {
         let code = (raw ?? Locale.preferredLanguages.first ?? "en").lowercased()
@@ -46,7 +52,8 @@ private struct Strings {
                 windowMenu: "窗口", minimize: "最小化", zoom: "缩放",
                 pin: "窗口置顶", unpin: "取消置顶", pinTip: "窗口置顶 (⇧⌘P)", unpinTip: "取消置顶 (⇧⌘P)",
                 ok: "确定", cancel: "取消", missingCore: "本应用缺少网络组件。", startCoreFailed: "无法启动网络组件。",
-                unlockReason: "解锁 DD远程 的远程画面"
+                unlockReason: "解锁 DD远程 的远程画面",
+                scanCode: "扫描二维码", scanGuide: "将 Android 设备上的配对二维码对准摄像头。"
             )
         default:
             return Strings(
@@ -55,7 +62,8 @@ private struct Strings {
                 windowMenu: "Window", minimize: "Minimize", zoom: "Zoom",
                 pin: "Keep window on top", unpin: "Unpin window", pinTip: "Keep window on top (⇧⌘P)", unpinTip: "Unpin window (⇧⌘P)",
                 ok: "OK", cancel: "Cancel", missingCore: "The network component is missing from this app.", startCoreFailed: "Could not start the network component.",
-                unlockReason: "unlock the DD-Remote screen"
+                unlockReason: "unlock the DD-Remote screen",
+                scanCode: "Scan QR code", scanGuide: "Point the camera at the pairing QR code on Android."
             )
         }
     }
@@ -225,6 +233,222 @@ final class Core {
 
 /// The Mac window around the shared pages: it starts the core, shows its pages and the phone's, and takes the
 /// phone's shape while a phone is shown, like a mirrored iPhone.
+/// Rounded live camera preview with minimalist corner viewfinder brackets for QR pairing.
+private final class PairingPreviewView: NSView {
+    private let previewLayer: AVCaptureVideoPreviewLayer
+    private let bracketsLayer = CAShapeLayer()
+
+    init(session: AVCaptureSession) {
+        previewLayer = AVCaptureVideoPreviewLayer(session: session)
+        super.init(frame: .zero)
+        wantsLayer = true
+        translatesAutoresizingMaskIntoConstraints = false
+        layer?.backgroundColor = NSColor(srgbRed: 0x11 / 255.0, green: 0x13 / 255.0, blue: 0x18 / 255.0, alpha: 1).cgColor
+        layer?.cornerRadius = 14
+        layer?.cornerCurve = .continuous
+        layer?.masksToBounds = true
+        layer?.borderWidth = 0.5
+        layer?.borderColor = NSColor(srgbRed: 0x10 / 255.0, green: 0x18 / 255.0, blue: 0x28 / 255.0, alpha: 0.14).cgColor
+
+        previewLayer.videoGravity = .resizeAspectFill
+        layer?.addSublayer(previewLayer)
+
+        bracketsLayer.fillColor = NSColor.clear.cgColor
+        bracketsLayer.strokeColor = NSColor.white.withAlphaComponent(0.92).cgColor
+        bracketsLayer.lineWidth = 3
+        bracketsLayer.lineCap = .round
+        bracketsLayer.lineJoin = .round
+        bracketsLayer.shadowColor = NSColor.black.cgColor
+        bracketsLayer.shadowOpacity = 0.35
+        bracketsLayer.shadowRadius = 3
+        bracketsLayer.shadowOffset = .zero
+        layer?.addSublayer(bracketsLayer)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        previewLayer.frame = bounds
+        bracketsLayer.frame = bounds
+        let side = min(bounds.width, bounds.height) * 0.64
+        let rect = NSRect(x: (bounds.width - side) / 2, y: (bounds.height - side) / 2, width: side, height: side)
+        let arm: CGFloat = 22
+        let path = CGMutablePath()
+        // Bottom-left, top-left, top-right, bottom-right brackets.
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + arm))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.minX + arm, y: rect.minY))
+        path.move(to: CGPoint(x: rect.minX, y: rect.maxY - arm))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX + arm, y: rect.maxY))
+        path.move(to: CGPoint(x: rect.maxX - arm, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - arm))
+        path.move(to: CGPoint(x: rect.maxX - arm, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + arm))
+        bracketsLayer.path = path
+        CATransaction.commit()
+    }
+}
+
+/// A Mac camera stays in the native window. Only the decoded invitation goes back to the pairing page.
+private final class PairingCamera: NSObject, AVCaptureVideoDataOutputSampleBufferDelegate {
+    private static let queue = DispatchQueue(label: "com.ybblab.ddremote.qr-camera")
+    private let session = AVCaptureSession()
+    private let barcodeRequest = VNDetectBarcodesRequest()
+    private let prefix: String
+    private var nextScan: TimeInterval = 0
+    private var sheet: NSWindow?
+    private var runtimeErrorObserver: NSObjectProtocol?
+    private var completion: ((String, String) -> Void)?
+
+    init(prefix: String, completion: @escaping (String, String) -> Void) {
+        self.prefix = prefix
+        self.completion = completion
+        super.init()
+        barcodeRequest.symbologies = [.qr]
+    }
+
+    func open(in window: NSWindow, strings: Strings) {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            show(in: window, strings: strings)
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { [weak self, weak window] granted in
+                DispatchQueue.main.async {
+                    guard let self, self.completion != nil else { return }
+                    if granted, let window { self.show(in: window, strings: strings) }
+                    else { self.finish(granted ? "cancelled" : "denied") }
+                }
+            }
+        case .denied:
+            finish("denied")
+        case .restricted:
+            finish("unavailable")
+        @unknown default:
+            finish("unavailable")
+        }
+    }
+
+    private func show(in window: NSWindow, strings: Strings) {
+        let panel = NSPanel(
+            contentRect: NSRect(x: 0, y: 0, width: 356, height: 356),
+            styleMask: [.titled, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        panel.titleVisibility = .hidden
+        panel.titlebarAppearsTransparent = true
+        panel.isMovable = false
+        panel.backgroundColor = canvasColor
+        panel.appearance = NSApp.appearance
+
+        let root = NSView()
+        root.translatesAutoresizingMaskIntoConstraints = false
+        panel.contentView = root
+
+        let ink = NSColor(srgbRed: 0x16 / 255.0, green: 0x18 / 255.0, blue: 0x1D / 255.0, alpha: 1)
+        let ink2 = NSColor(srgbRed: 0x68 / 255.0, green: 0x70 / 255.0, blue: 0x7E / 255.0, alpha: 1)
+
+        let title = NSTextField(labelWithString: strings.scanCode)
+        title.translatesAutoresizingMaskIntoConstraints = false
+        title.font = .systemFont(ofSize: 15, weight: .semibold)
+        title.textColor = ink
+        title.alignment = .center
+
+        let preview = PairingPreviewView(session: session)
+
+        let guide = NSTextField(wrappingLabelWithString: strings.scanGuide)
+        guide.translatesAutoresizingMaskIntoConstraints = false
+        guide.font = .systemFont(ofSize: 12, weight: .regular)
+        guide.textColor = ink2
+        guide.alignment = .center
+
+        let cancel = NSButton(title: strings.cancel, target: self, action: #selector(cancelSheet))
+        cancel.translatesAutoresizingMaskIntoConstraints = false
+        cancel.bezelStyle = .rounded
+        cancel.controlSize = .large
+        cancel.keyEquivalent = "\u{1b}"
+
+        root.addSubview(title)
+        root.addSubview(preview)
+        root.addSubview(guide)
+        root.addSubview(cancel)
+
+        NSLayoutConstraint.activate([
+            root.widthAnchor.constraint(equalToConstant: 356),
+            title.topAnchor.constraint(equalTo: root.topAnchor, constant: 18),
+            title.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 18),
+            title.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -18),
+            preview.topAnchor.constraint(equalTo: title.bottomAnchor, constant: 14),
+            preview.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 18),
+            preview.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -18),
+            preview.heightAnchor.constraint(equalToConstant: 220),
+            guide.topAnchor.constraint(equalTo: preview.bottomAnchor, constant: 12),
+            guide.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 20),
+            guide.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -20),
+            cancel.topAnchor.constraint(equalTo: guide.bottomAnchor, constant: 14),
+            cancel.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+            cancel.widthAnchor.constraint(greaterThanOrEqualToConstant: 120),
+            cancel.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -18),
+        ])
+
+        sheet = panel
+        window.beginSheet(panel) { [weak self] _ in self?.finish("cancelled") }
+        runtimeErrorObserver = NotificationCenter.default.addObserver(forName: .AVCaptureSessionRuntimeError,
+            object: session, queue: .main) { [weak self] _ in self?.finish("unavailable") }
+        Self.queue.async { [self] in
+            guard let camera = AVCaptureDevice.default(for: .video),
+                  let input = try? AVCaptureDeviceInput(device: camera) else {
+                DispatchQueue.main.async { self.finish("unavailable") }
+                return
+            }
+            let output = AVCaptureVideoDataOutput()
+            output.alwaysDiscardsLateVideoFrames = true
+            guard session.canAddInput(input), session.canAddOutput(output) else {
+                DispatchQueue.main.async { self.finish("unavailable") }
+                return
+            }
+            session.beginConfiguration()
+            session.addInput(input)
+            session.addOutput(output)
+            output.setSampleBufferDelegate(self, queue: Self.queue)
+            session.commitConfiguration()
+            session.startRunning()
+            if !session.isRunning { DispatchQueue.main.async { self.finish("unavailable") } }
+        }
+    }
+
+    @objc private func cancelSheet() {
+        finish("cancelled")
+    }
+
+    func captureOutput(_ output: AVCaptureOutput, didOutput sampleBuffer: CMSampleBuffer, from connection: AVCaptureConnection) {
+        let now = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
+        guard now >= nextScan, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        nextScan = now + 0.25
+        let handler = VNImageRequestHandler(cvPixelBuffer: pixels)
+        guard (try? handler.perform([barcodeRequest])) != nil,
+              let invitation = barcodeRequest.results?.compactMap(\.payloadStringValue).first(where: { $0.hasPrefix(prefix) }) else { return }
+        nextScan = .infinity
+        DispatchQueue.main.async { self.finish("found", invitation) }
+    }
+
+    func finish(_ status: String, _ invitation: String = "") {
+        guard let completion else { return }
+        self.completion = nil
+        if let observer = runtimeErrorObserver { NotificationCenter.default.removeObserver(observer) }
+        if let sheetWindow = sheet { sheetWindow.sheetParent?.endSheet(sheetWindow) }
+        sheet = nil
+        Self.queue.async { [session] in if session.isRunning { session.stopRunning() } }
+        completion(status, invitation)
+    }
+}
+
 final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandler, WKUIDelegate, NSWindowDelegate {
     private static let prefLanguageKey = "ddremote.language"
 
@@ -241,6 +465,7 @@ final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     private var screenAspect: CGFloat?
     private var barHeight: CGFloat = 44
     private var changingFullScreen = false
+    private var pairingCamera: PairingCamera?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let savedLang = UserDefaults.standard.string(forKey: Self.prefLanguageKey)
@@ -252,7 +477,7 @@ final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ notification: Notification) { quitting = true; core.stop() }
+    func applicationWillTerminate(_ notification: Notification) { quitting = true; pairingCamera?.finish("cancelled"); core.stop() }
 
     // MARK: core
 
@@ -307,6 +532,7 @@ final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
 
     private func showShell() {
         guard let url = shellURL else { return }
+        pairingCamera?.finish("cancelled")
         tunnelPort = nil
         web.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20))
     }
@@ -404,6 +630,9 @@ final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.userContentController.add(self, name: "ddremote")
+        configuration.userContentController.addUserScript(WKUserScript(
+            source: "window.ddNativePairingQR = true",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true))
         configuration.preferences.isElementFullscreenEnabled = true
         web = WKWebView(frame: .zero, configuration: configuration)
         web.navigationDelegate = self
@@ -614,14 +843,73 @@ final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
         }
     }
 
+    private func isShellFrame(_ frame: WKFrameInfo) -> Bool {
+        let origin = frame.securityOrigin
+        return frame.isMainFrame && origin.protocol == "http" && origin.host == "127.0.0.1" && origin.port == shellURL?.port
+    }
+
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-        let allowed = frame.isMainFrame && origin.protocol == "http" && origin.host == "127.0.0.1"
-            && origin.port == shellURL?.port && type == .camera
-        // Only this app's own page asks, so WebKit's own prompt (which names 127.0.0.1) is skipped; the system's
-        // camera permission, which names DD-Remote, still decides.
-        decisionHandler(allowed ? .grant : .deny)
+        decisionHandler(.deny)
+    }
+
+    private func choosePairingImage(request: Int, prefix: String) {
+        guard window.attachedSheet == nil else {
+            reportPairingQR(request: request, status: "invalid", invitation: "")
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.allowedContentTypes = [.png, .jpeg, .webP, .heic, .heif]
+        panel.beginSheetModal(for: window) { [weak self] result in
+            guard let self else { return }
+            guard result == .OK, let imageURL = panel.url else {
+                self.reportPairingQR(request: request, status: "cancelled", invitation: "")
+                return
+            }
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                let invitation = Controller.readPairingImage(imageURL, prefix: prefix)
+                DispatchQueue.main.async {
+                    self?.reportPairingQR(request: request, status: invitation == nil ? "invalid" : "found", invitation: invitation ?? "")
+                }
+            }
+        }
+    }
+
+    private static func readPairingImage(_ url: URL, prefix: String) -> String? {
+        guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 32 * 1024 * 1024,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                                        kCGImageSourceCreateThumbnailWithTransform: true,
+                                        kCGImageSourceThumbnailMaxPixelSize: 1920]
+        guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        let request = VNDetectBarcodesRequest()
+        request.symbologies = [.qr]
+        guard (try? VNImageRequestHandler(cgImage: image).perform([request])) != nil else { return nil }
+        return request.results?.compactMap(\.payloadStringValue).first { $0.hasPrefix(prefix) }
+    }
+
+    private func startPairingCamera(request: Int, prefix: String) {
+        guard pairingCamera == nil, window.attachedSheet == nil else {
+            reportPairingQR(request: request, status: "unavailable", invitation: "")
+            return
+        }
+        let scanner = PairingCamera(prefix: prefix) { [weak self] status, invitation in
+            guard let self else { return }
+            self.pairingCamera = nil
+            self.reportPairingQR(request: request, status: status, invitation: invitation)
+        }
+        pairingCamera = scanner
+        scanner.open(in: window, strings: strings)
+    }
+
+    private func reportPairingQR(request: Int, status: String, invitation: String) {
+        guard !quitting else { return }
+        web.callAsyncJavaScript("window.ddMacPairingQRResult?.(request, status, invitation)",
+            arguments: ["request": request, "status": status, "invitation": invitation], in: nil,
+            in: .page, completionHandler: nil)
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
@@ -646,12 +934,8 @@ final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         // Strictly allow native bridge messages only from the main desktop shell frame on the exact loopback port.
-        let origin = message.frameInfo.securityOrigin
-        guard message.frameInfo.isMainFrame,
-              origin.protocol == "http",
-              origin.host == "127.0.0.1",
+        guard isShellFrame(message.frameInfo),
               let shellPort = shellURL?.port,
-              origin.port == shellPort,
               let body = message.body as? [String: Any] else { return }
         switch body["type"] as? String {
         case "tunnel":
@@ -687,6 +971,17 @@ final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(value, forType: .string)
             }
+        case "lan_qr_read":
+            guard let request = body["request"] as? Int, let channel = body["channel"] as? String,
+                  ["lan", "tailcat"].contains(channel) else { return }
+            let prefix = "ddremote://\(channel)?"
+            switch body["source"] as? String {
+            case "camera": startPairingCamera(request: request, prefix: prefix)
+            case "image": choosePairingImage(request: request, prefix: prefix)
+            default: break
+            }
+        case "lan_qr_camera_cancel":
+            pairingCamera?.finish("cancelled")
         default:
             break
         }

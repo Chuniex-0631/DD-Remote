@@ -170,12 +170,13 @@ fun AccessContent(
             Step(
                 R.string.setup_step_pair_title, R.string.setup_step_pair_desc,
                 when {
+                    setupStep != null -> R.string.ui_setup_begin_wireless
                     inFlow -> R.string.action_open_wireless_debugging
                     !notifications -> R.string.action_allow_pairing_notifications
                     else -> R.string.action_start_pairing
                 }, done = ready,
             ) {
-                if (inFlow) onOpenWirelessDebugging() else onPair()
+                if (setupStep != null) onOpenPairingOptions() else if (inFlow) onOpenWirelessDebugging() else onPair()
             },
         )
     }
@@ -193,20 +194,17 @@ fun AccessContent(
     val checking = checkingRoot || checkingNetwork
     SubScreen(
         title, onBack = onBack,
+        setupStep = setupStep,
         actions = {
-            if (setupStep != null) {
-                SetupStepIndicator(setupStep)
-            } else {
-                IconButton(onClick = { comparing = true }) {
-                    Icon(RemoteIcons.Info, stringResource(R.string.setup_method_compare), modifier = Modifier.size(AppIconSize.Bar))
-                }
+            IconButton(onClick = { comparing = true }) {
+                Icon(RemoteIcons.Info, stringResource(R.string.setup_method_compare), modifier = Modifier.size(AppIconSize.Bar))
             }
         },
         bottomBar = {
             val primaryLabel = if (current < 0) doneLabel else stringResource(steps[current].action)
             val primaryClick: () -> Unit = if (current < 0) onDone else ({ opened = null; steps[current].run() })
             val skipText = if (current >= 0 && engine) {
-                stringResource(if (inSettings) R.string.ui_access_keep_current else R.string.ui_access_go_on)
+                stringResource(if (inSettings) R.string.ui_access_keep_current else R.string.ui_setup_access_already_running)
             } else null
             if (inSetup) {
                 SetupBottomBar(
@@ -230,22 +228,10 @@ fun AccessContent(
             Modifier
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = if (inSetup) SETUP_PADDING else 16.dp, vertical = SETUP_TOP_PADDING),
+                .padding(horizontal = if (inSetup) SETUP_PADDING else 16.dp, vertical = if (inSetup) SETUP_TOP_PADDING else 8.dp),
         ) {
             header()
-            if (inSetup) {
-                SetupGroupTitle(stringResource(R.string.ui_access_method_group)) {
-                    Text(
-                        stringResource(R.string.ui_access_method_compare_short),
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp, fontWeight = FontWeight.Medium),
-                        color = Ink.secondary,
-                        modifier = Modifier
-                            .clip(AppShapes.Small)
-                            .clickable { comparing = true }
-                            .padding(vertical = 2.dp),
-                    )
-                }
-            }
+            if (inSetup) SetupGroupTitle(stringResource(R.string.ui_access_method_group))
             // In the guided setup the recommended way comes first and the three for people who already use those
             // tools stay folded away; in Settings all four are listed with clean leading dots.
             var showOthers by rememberSaveable { mutableStateOf(inSettings || method != AccessMethod.WIRELESS) }
@@ -254,12 +240,24 @@ fun AccessContent(
                     val shown = AccessMethod.entries.filter { it == AccessMethod.WIRELESS || showOthers || it == method }
                     shown.forEachIndexed { i, m ->
                         if (i > 0) InsetDivider(46.dp)
-                        MethodRow(
-                            method = m,
-                            selected = m == method,
-                            ready = if (m == method) ready else false,
-                            checking = if (m == method) checking else false,
-                        ) { opened = null; controller.selectAccess(m) }
+                        val choose = {
+                            opened = null
+                            controller.selectAccess(m)
+                            if (inSetup && m == AccessMethod.WIRELESS) onOpenPairingOptions()
+                        }
+                        if (inSetup && m == AccessMethod.WIRELESS) {
+                            SetupOption(accessName(m), stringResource(R.string.ui_setup_wireless_hint),
+                                RemoteIcons.Network, onClick = choose, status = stringResource(R.string.setup_recommended))
+                        } else {
+                            MethodRow(
+                                method = m,
+                                selected = m == method,
+                                ready = m == method && ready,
+                                checking = m == method && checking,
+                                onboarding = inSetup,
+                                onSelect = choose,
+                            )
+                        }
                     }
                     if (!showOthers) {
                         InsetDivider(46.dp)
@@ -271,20 +269,21 @@ fun AccessContent(
                                 .padding(horizontal = 16.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+                            if (inSetup) SetupIcon(RemoteIcons.Sliders)
+                            else Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
                                 Icon(RemoteIcons.MoreHorizontal, null, Modifier.size(14.dp), tint = Ink.tertiary)
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    stringResource(R.string.ui_access_others),
-                                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.sp),
+                                    stringResource(if (inSetup) R.string.ui_setup_access_other else R.string.ui_access_others),
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = if (inSetup) SETUP_LABEL_SIZE else 14.sp),
                                     fontWeight = FontWeight.Medium,
                                     color = Ink.primary,
                                 )
                                 Text(
-                                    stringResource(R.string.ui_access_others_desc),
-                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp, lineHeight = 17.sp),
+                                    stringResource(if (inSetup) R.string.ui_setup_access_other_desc else R.string.ui_access_others_desc),
+                                    style = MaterialTheme.typography.bodySmall.copy(fontSize = if (inSetup) 12.sp else 12.5.sp, lineHeight = 17.sp),
                                     color = Ink.secondary,
                                     modifier = Modifier.padding(top = 2.dp),
                                 )
@@ -298,11 +297,22 @@ fun AccessContent(
             if (method == AccessMethod.NETWORK) {
                 if (inSetup) SetupFooter(stringResource(R.string.ui_access_network_warning), warning = true)
                 else GroupFooter(stringResource(R.string.ui_access_network_warning), warning = true)
-            } else if (!inSettings) {
+            } else if (!inSettings && method != AccessMethod.WIRELESS) {
                 SetupFooter(stringResource(R.string.ui_access_change_later))
             }
             val stepsTitle = if (current < 0) stringResource(R.string.ui_access_ready)
             else stringResource(R.string.ui_access_steps, accessName(method), steps.count { it.done }, steps.size)
+            if (inSetup && method == AccessMethod.WIRELESS) {
+                if (!ready) {
+                    SetupGroupTitle(stringResource(R.string.ui_setup_wireless_prepare), Modifier.padding(top = 24.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        NumberedLine(1, stringResource(R.string.ui_setup_wireless_developer))
+                        NumberedLine(2, stringResource(R.string.ui_setup_wireless_enable))
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                return@Column
+            }
             if (inSetup) SetupGroupTitle(stepsTitle, Modifier.padding(top = 24.dp))
             else GroupTitle(stepsTitle, Modifier.padding(top = 22.dp))
             Card {
@@ -392,6 +402,7 @@ private fun MethodRow(
     selected: Boolean,
     ready: Boolean,
     checking: Boolean,
+    onboarding: Boolean,
     onSelect: () -> Unit,
 ) {
     val hint = when (method) {
@@ -417,7 +428,7 @@ private fun MethodRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     accessName(method),
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 14.5.sp),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = if (onboarding) SETUP_LABEL_SIZE else 14.5.sp),
                     color = Ink.primary,
                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 )
@@ -433,7 +444,7 @@ private fun MethodRow(
             }
             Text(
                 stringResource(hint),
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.5.sp, lineHeight = 17.sp),
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = if (onboarding) 12.sp else 12.5.sp, lineHeight = 17.sp),
                 color = Ink.secondary,
                 modifier = Modifier.padding(top = 2.dp),
             )

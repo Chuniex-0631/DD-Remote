@@ -7,6 +7,11 @@ import android.app.StatusBarManager
 import android.content.ComponentName
 import android.graphics.drawable.Icon
 import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ybblab.ddremote.access.AccessController
+import com.ybblab.ddremote.adb.AirModePairingManager.PairingState
+import com.ybblab.ddremote.adb.messageRes
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
@@ -56,6 +61,93 @@ import com.ybblab.ddremote.PairingTileService
 import com.ybblab.ddremote.R
 import com.ybblab.ddremote.ui.icons.RemoteIcons
 import com.ybblab.ddremote.ui.theme.Ink
+
+private enum class SetupPairingWay(val title: Int, val description: Int, val icon: ImageVector) {
+    NOTIFICATION(R.string.ui_setup_pair_notification, R.string.ui_setup_pair_notification_desc, RemoteIcons.Notifications),
+    TILE(R.string.ui_setup_pair_tile, R.string.pairing_method_tile_desc, RemoteIcons.Tiles),
+    SPLIT(R.string.ui_setup_pair_split, R.string.ui_setup_pair_split_desc, RemoteIcons.SplitScreen),
+}
+
+@Composable
+internal fun SetupWirelessScreen(
+    controller: AccessController,
+    onBack: () -> Unit,
+    onPair: () -> Unit,
+    onOpenWirelessDebugging: () -> Unit,
+    onEnterPairingCode: () -> Unit,
+    onNext: () -> Unit,
+) {
+    var way by rememberSaveable { mutableStateOf<SetupPairingWay?>(null) }
+    val state by controller.state.collectAsStateWithLifecycle()
+    val waiting = state.pairingState == PairingState.DISCOVERING || state.pairingState == PairingState.AWAITING_CODE
+    val busy = state.pairingState == PairingState.PAIRING || state.pairingState == PairingState.CONNECTING
+    val back = {
+        if (way == null) onBack()
+        else {
+            if (way == SetupPairingWay.NOTIFICATION && waiting) controller.cancelPairing()
+            way = null
+        }
+    }
+    BackHandler(enabled = way != null, onBack = back)
+    SetupScaffold(onBack = back, step = 1, bottomBar = {
+        when {
+            state.ready -> SetupBottomBar(stringResource(R.string.ui_next), onPrimary = onNext)
+            way == SetupPairingWay.NOTIFICATION -> SetupBottomBar(
+                stringResource(if (waiting) R.string.action_open_wireless_debugging else R.string.action_start_pairing),
+                busy = busy, onPrimary = if (waiting) onOpenWirelessDebugging else onPair,
+                secondaryText = if (waiting) stringResource(R.string.action_cancel) else null,
+                onSecondary = controller::cancelPairing,
+            )
+            way == SetupPairingWay.SPLIT -> SetupBottomBar(
+                stringResource(R.string.pairing_method_split_action), onPrimary = onEnterPairingCode,
+            )
+        }
+    }) { padding ->
+        androidx.compose.runtime.key(way) {
+            Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                .padding(horizontal = SETUP_PADDING, vertical = SETUP_TOP_PADDING)) {
+                val selected = way
+                if (selected == null) {
+                    StepHeader(stringResource(R.string.setup_step_pair_title), stringResource(R.string.ui_setup_pair_desc))
+                    SetupGroupTitle(stringResource(R.string.ui_setup_pair_choose))
+                    Card {
+                        SetupPairingWay.entries.forEachIndexed { index, option ->
+                            if (index > 0) SettingDivider()
+                            SetupOption(stringResource(option.title), stringResource(option.description), option.icon,
+                                onClick = { way = option },
+                                status = if (option == SetupPairingWay.NOTIFICATION) stringResource(R.string.setup_recommended) else null)
+                        }
+                    }
+                } else {
+                    StepHeader(stringResource(selected.title), stringResource(selected.description))
+                    when (selected) {
+                        SetupPairingWay.NOTIFICATION -> SetupPairingSteps(listOf(
+                            R.string.ui_setup_pair_notification_permission, R.string.ui_setup_pair_open_code, R.string.ui_setup_pair_notification_input,
+                        ))
+                        SetupPairingWay.TILE -> TileGuide(onboarding = true)
+                        SetupPairingWay.SPLIT -> SetupPairingSteps(listOf(
+                            R.string.pairing_split_step1, R.string.ui_setup_split_place,
+                            R.string.pairing_split_step3, R.string.ui_setup_split_input,
+                        ))
+                    }
+                }
+                when {
+                    state.ready -> SetupFooter(stringResource(R.string.pairing_success_title))
+                    way == SetupPairingWay.NOTIFICATION && waiting -> SetupFooter(stringResource(R.string.pairing_hint))
+                    else -> state.pairingFailure?.let { SetupFooter(stringResource(it.messageRes()), warning = true) }
+                }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupPairingSteps(steps: List<Int>) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        steps.forEachIndexed { index, step -> NumberedLine(index + 1, stringResource(step)) }
+    }
+}
 
 /** The two other ways; one is chosen at a time so its guide is the only one on the page. */
 private enum class OtherWay { SPLIT, TILE }
@@ -137,18 +229,13 @@ private fun WayChoice(title: String, subtitle: String, icon: ImageVector, select
 }
 
 @Composable
-private fun TileGuide() {
+private fun TileGuide(onboarding: Boolean = false) {
     val context = LocalContext.current
     val label = stringResource(R.string.pairing_tile_label)
     var tileAdded by rememberSaveable { mutableStateOf(false) }
     // Before Android 13 an app can't offer its tile; the shade's own editor is the only way.
     var manual by rememberSaveable { mutableStateOf(Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) }
-    GuideCard(
-        PairingGuide.TILE,
-        listOf(R.string.pairing_tile_step1, R.string.pairing_tile_step2,
-            R.string.pairing_tile_step3, R.string.pairing_tile_step4),
-        note = if (manual) stringResource(R.string.pairing_tile_manual) else null
-    ) {
+    val action: @Composable () -> Unit = {
         when {
             tileAdded -> CardAction(stringResource(R.string.pairing_tile_added), enabled = false) {}
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> CardAction(stringResource(R.string.pairing_tile_add)) {
@@ -167,6 +254,14 @@ private fun TileGuide() {
             }
         }
     }
+    val steps = listOf(R.string.pairing_tile_step1, R.string.pairing_tile_step2,
+        R.string.pairing_tile_step3, R.string.pairing_tile_step4)
+    if (onboarding) {
+        SetupPairingSteps(listOf(R.string.ui_setup_tile_place, R.string.ui_setup_pair_open_code, R.string.ui_setup_tile_input))
+        Spacer(Modifier.height(16.dp))
+        action()
+    } else GuideCard(PairingGuide.TILE, steps, note = if (manual) stringResource(R.string.pairing_tile_manual) else null, action = action)
+
 }
 
 /**

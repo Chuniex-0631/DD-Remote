@@ -21,9 +21,22 @@ Remote control has an explicit Home switch and displays the live session duratio
   the selected Wi-Fi's private IPv4 subnet while Remote is on. It defaults off and turns off when the Wi-Fi
   network is lost.
 - To connect without Tailscale, open Local network on the controller on the same Wi-Fi. It discovers the
-  phone over DNS-SD. On the phone, open Add device and scan the invitation from the controller. The
-  controller authenticates the phone's full public-key fingerprint before submitting the one-time code.
-  Local WebRTC uses LAN candidates. Its fallback stays on the same local TLS connection.
+  phone over DNS-SD. Open Add device on the phone and display a QR code or pairing code. Scan the QR
+  code or enter the six-digit pairing code on the controller. With manual entry, confirm the verification
+  code shown on both screens before the controller sends the one-time pairing code. Local WebRTC falls back to the same local TLS connection.
+
+### Tailcat (no sign-in)
+
+On Android, open Add device, select No sign-in, and create a one-time Tailcat invitation. The controller can scan
+the QR code or paste the invitation code across networks. Confirm that both devices display the same
+verification code and approve the request on Android. The temporary pairing listener expires after
+three minutes and only accepts pairing requests. Once approved, the controller's node key is added to
+the device's regular allowlist. A public relay forwards encrypted traffic when direct connectivity is
+unavailable, and its throughput may limit video quality.
+
+Sign in to the same Tailscale account on both devices. With remote control on, the Android device
+appears in My devices automatically. On the first connection, follow the device verification and
+pairing code prompts.
 
 ## Today
 

@@ -4,8 +4,6 @@
     <string name="remote_input_selected">Selected</string>
     <string name="remote_input_select">Select keyboard</string>
     <string name="remote_input_disabled">Off</string>
-    <string name="ui_setup_remote_input">Remote typing</string>
-    <string name="ui_setup_remote_input_note">Enable and select DD-Remote keyboard on Android to type Chinese and emoji from your controller. Some apps require you to open the keyboard with the controller’s keyboard button.</string>
     <string name="app_name">DD-Remote</string>
     <string name="tailnet_sign_out">Sign out of Tailscale</string>
     <string name="tailnet_sign_out_note">This Android device signs out of Tailscale. To find your other devices again, sign back in with the same account they use.</string>
@@ -75,4 +73,10 @@
     <string name="privacy_used_text">For %1$s on DD-Remote\'s virtual screen.</string>
     <string name="privacy_used_text_devices">For %1$s on DD-Remote\'s virtual screen, operated from %2$s.</string>
     <string name="privacy_close_app">Close app</string>
+    <string name="accountless_title">No sign-in</string>
+    <string name="accountless_note">Pair and connect across networks with Tailcat. No account required.</string>
+    <string name="accountless_starting">Connecting to relay…</string>
+    <string name="accountless_unavailable">Tailcat is unavailable. Check the network or try another connection method.</string>
+    <string name="accountless_ready">Ready for cross-network pairing.</string>
+    <string name="accountless_waiting">Ready to start when remote access is on.</string>
 </resources>

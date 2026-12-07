@@ -75,15 +75,23 @@ class TrustStore(
         SecurityAlerts.pairRefused(appContext, cleanName, "key_mismatch", 0)
     }
 
-    fun redeem(code: String, info: PairingRegistry.DeviceInfo, via: PairingRegistry.Via): PairingRegistry.Redemption {
-        val outcome = registry.redeem(code, info, via)
+    internal fun pairApprovedController(info: PairingRegistry.DeviceInfo, via: PairingRegistry.Via, peer: String): String {
+        val result = registry.addDevice(info, via, peer)
+        recordPaired(result, via)
+        return result.token
+    }
+
+    private fun recordPaired(result: PairingRegistry.PairResult, via: PairingRegistry.Via) {
+        log.append(ConnectionLog.Type.PAIRED, JSONObject()
+            .put("device", ConnectionLog.device(result.device)).put("via", via.wire))
+        SecurityAlerts.paired(appContext, result.device.name)
+        _version.value++
+    }
+
+    fun redeem(code: String, info: PairingRegistry.DeviceInfo, via: PairingRegistry.Via, accountlessKey: String = ""): PairingRegistry.Redemption {
+        val outcome = registry.redeem(code, info, via, accountlessKey)
         when (outcome) {
-            is PairingRegistry.Redemption.Paired -> {
-                log.append(ConnectionLog.Type.PAIRED, JSONObject()
-                    .put("device", ConnectionLog.device(outcome.result.device)).put("via", via.wire))
-                SecurityAlerts.paired(appContext, outcome.result.device.name)
-                _version.value++
-            }
+            is PairingRegistry.Redemption.Paired -> recordPaired(outcome.result, via)
             is PairingRegistry.Redemption.Refused -> {
                 val idleRefusal = outcome.reason == PairingRegistry.Refusal.NO_CODE || outcome.reason == PairingRegistry.Refusal.EXPIRED
                 val now = SystemClock.elapsedRealtime()

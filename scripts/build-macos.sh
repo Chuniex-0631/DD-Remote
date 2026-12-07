@@ -26,7 +26,7 @@ minimum=$(/usr/libexec/PlistBuddy -c "Print :LSMinimumSystemVersion" "$app/Conte
 for arch in arm64 x86_64; do
   xcrun --sdk macosx swiftc -target "$arch-apple-macos$minimum" -swift-version 5 -O \
     "$root/controller/macos/DDRemote.swift" -o "$tmp/window-$arch" \
-    -framework AppKit -framework WebKit -framework LocalAuthentication -framework Security
+    -framework AppKit -framework AVFoundation -framework Vision -framework WebKit -framework LocalAuthentication -framework Security
 done
 lipo -create "$tmp/window-arm64" "$tmp/window-x86_64" -output "$app/Contents/MacOS/DDRemote"
 

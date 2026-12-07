@@ -53,6 +53,12 @@ func (ps *proxySet) reroute(ctx context.Context, address string) (string, bool) 
 	ps.hub.mu.Lock()
 	phones := ps.hub.phonesLocked()
 	ps.hub.mu.Unlock()
+	// Discovery can expire while a session over the same Wi-Fi still works.
+	// Probe the current LAN address before switching away from it.
+	if addr, err := netip.ParseAddr(current); err == nil && lanAddress(addr) &&
+		!slices.ContainsFunc(phones, func(p phone) bool { return p.IP == current && p.Online && p.Route == "lan" }) {
+		phones = append(phones, phone{IP: current, Online: true, Route: "lan"})
+	}
 	// Prefer an available LAN route. On the same transport, keep a working endpoint.
 	slices.SortStableFunc(phones, func(a, b phone) int {
 		rank := func(p phone) int {
@@ -84,6 +90,9 @@ func (ps *proxySet) reroute(ctx context.Context, address string) (string, bool) 
 		if !phone.Online {
 			continue
 		}
+		if accountlessPrefix.Contains(anchor) && phone.Route != "lan" {
+			continue
+		}
 		if known := pins[phone.IP]; known != "" && known != expected {
 			continue
 		}
@@ -112,20 +121,31 @@ func (ps *proxySet) reroute(ctx context.Context, address string) (string, bool) 
 				continue
 			}
 		}
-		ps.mu.Lock()
-		if ps.byIP[anchor] != p {
-			ps.mu.Unlock()
-			return "", false
-		}
-		p.mu.Lock()
-		changed := p.target.Host != attempt.target.Host
-		p.target = attempt.target
-		p.mu.Unlock()
-		ps.mu.Unlock()
-		if changed {
-			p.transport.CloseIdleConnections()
-		}
-		return attempt.target.Hostname(), changed
+		return ps.setRoute(anchor, p, attempt.target)
 	}
+	if accountlessPrefix.Contains(anchor) {
+		_, target, err := phoneTarget(address)
+		if err == nil {
+			return ps.setRoute(anchor, p, target)
+		}
+	}
+
 	return "", false
+}
+
+func (ps *proxySet) setRoute(anchor netip.Addr, p *proxy, target *url.URL) (string, bool) {
+	ps.mu.Lock()
+	if ps.byIP[anchor] != p {
+		ps.mu.Unlock()
+		return "", false
+	}
+	p.mu.Lock()
+	changed := p.target.Host != target.Host
+	p.target = target
+	p.mu.Unlock()
+	ps.mu.Unlock()
+	if changed {
+		p.transport.CloseIdleConnections()
+	}
+	return target.Hostname(), changed
 }

@@ -8,6 +8,7 @@ import android.app.KeyguardManager
 import android.content.Intent
 import android.os.Build
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -49,6 +50,8 @@ import com.ybblab.ddremote.R
 import com.ybblab.ddremote.RemoteApp
 import com.ybblab.ddremote.RemoteService
 import com.ybblab.ddremote.Sessions
+import com.ybblab.ddremote.tailnet.TailnetState
+import com.ybblab.ddremote.tailnet.TailcatInvitations
 import com.ybblab.ddremote.ui.icons.RemoteIcons
 import com.ybblab.ddremote.ui.theme.AppShapes
 import com.ybblab.ddremote.ui.theme.Ink
@@ -505,24 +508,26 @@ private fun QuickTile(icon: ImageVector, title: String, value: String?, modifier
     }
 }
 
-/**
- * Adds a new DD-Remote client:
- * 1. Requires the phone owner's screen lock / biometric confirmation first so a passerby holding an unlocked phone
- *    cannot generate a pairing code.
- * 2. Shows the 6-digit single-use pairing code and the 12-hex TLS public-key verification code to confirm in the client.
- */
+private enum class PairingView(val title: Int) {
+    LAN(R.string.lan_title), TAILCAT(R.string.accountless_title), TAILSCALE(R.string.ui_setup_tailscale_title)
+}
+
+/** Select a connection method before verifying the owner and preparing its pairing invitation. */
 @Composable
 fun AddDeviceScreen(app: RemoteApp, onBack: () -> Unit) {
     val context = LocalContext.current
+    val lan by app.lan.state.collectAsStateWithLifecycle()
     val tailnet by app.tailnet.state.collectAsStateWithLifecycle()
     val snapshot by app.sessions.snapshot.collectAsStateWithLifecycle()
     val remoteEnabled by app.sessions.enabled.collectAsStateWithLifecycle()
     val trustVersion by app.trust.version.collectAsStateWithLifecycle()
     val problem by app.sessions.problem.collectAsStateWithLifecycle()
     val running = remoteEnabled && snapshot.state == RemoteService.State.RUNNING
-    val scope = rememberCoroutineScope()
     val checkTitle = stringResource(R.string.ui_owner_check_pair)
 
+    var pairingView by remember { mutableStateOf<PairingView?>(null) }
+    var renewal by remember { mutableIntStateOf(0) }
+    var requestedLan by remember { mutableStateOf(false) }
     var verified by remember { mutableStateOf(false) }
     var needsScreenLock by remember { mutableStateOf(false) }
     var invitation by remember { mutableStateOf<Sessions.Invitation?>(null) }
@@ -543,12 +548,33 @@ fun AddDeviceScreen(app: RemoteApp, onBack: () -> Unit) {
             needsScreenLock = true
         }
     }
-    LaunchedEffect(Unit) { promptOwner { verified = true } }
-    DisposableEffect(Unit) {
-        onDispose { app.trust.cancelPairingCode() }
+    val view = pairingView
+    val address = when (view) {
+        PairingView.LAN -> lan.address
+        PairingView.TAILSCALE -> tailnet.address.takeIf { tailnet.status == TailnetState.Status.RUNNING }
+        else -> null
     }
-    LaunchedEffect(verified, running) {
-        if (verified && running) issueInvitation()
+    LaunchedEffect(view) {
+        if (view != null && !verified) promptOwner { if (pairingView == view) verified = true }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            app.trust.cancelPairingCode()
+            app.accountless.cancelPairingInvitation(keepReceipt = true)
+        }
+    }
+    LaunchedEffect(verified, running, view, address, renewal) {
+        if (verified && running && address != null) issueInvitation()
+        else if (invitation != null) {
+            app.trust.cancelPairingCode()
+            invitation = null
+        }
+    }
+    fun backFromInvite() {
+        app.trust.cancelPairingCode()
+        app.accountless.cancelPairingInvitation(keepReceipt = true)
+        invitation = null
+        pairingView = null
     }
     if (needsScreenLock) {
         ConfirmDialog(
@@ -561,14 +587,38 @@ fun AddDeviceScreen(app: RemoteApp, onBack: () -> Unit) {
             onDismiss = { needsScreenLock = false },
         )
     }
-    val added = remember(trustVersion, knownDevices) {
+    val added = remember(trustVersion, knownDevices, invitation) {
         app.trust.listDevices().firstOrNull { invitation != null && it.id !in knownDevices }
     }
-    val name = phoneName(context, tailnet)
-    SubScreen(stringResource(R.string.ui_add_device), onBack = onBack, bottomBar = {
+    BackHandler(pairingView != null && added == null) { backFromInvite() }
+    val title = view?.title ?: R.string.ui_add_device
+    SubScreen(stringResource(title), onBack = {
+        if (pairingView != null && added == null) backFromInvite() else onBack()
+    }, bottomBar = {
         if (added != null) BottomAction(stringResource(R.string.ui_done), onClick = onBack)
     }) { padding ->
-        Column(Modifier.padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp)) {
+        val scroll = key(view) { rememberScrollState() }
+        Column(Modifier.padding(padding).verticalScroll(scroll).padding(horizontal = 16.dp, vertical = 8.dp)) {
+            if (view == null) {
+                Card {
+                    ListRow(stringResource(R.string.lan_title), stringResource(R.string.ui_pair_lan_desc),
+                        leading = { IconTile(RemoteIcons.Wifi) }, minHeight = 64.dp,
+                        onClick = { pairingView = PairingView.LAN }) { Chevron() }
+                }
+                GroupTitle(stringResource(R.string.ui_network_cross_group), Modifier.padding(top = 22.dp))
+                Card {
+                    ListRow(stringResource(R.string.accountless_title), stringResource(R.string.ui_pair_tailcat_desc),
+                        leading = { IconTile(RemoteIcons.Link) }, minHeight = 64.dp,
+                        onClick = { pairingView = PairingView.TAILCAT }) { Chevron() }
+                }
+                Spacer(Modifier.height(10.dp))
+                Card {
+                    ListRow(stringResource(R.string.ui_setup_tailscale_title), stringResource(R.string.ui_pair_account_desc),
+                        leading = { IconTile(RemoteIcons.Globe) }, minHeight = 64.dp,
+                        onClick = { pairingView = PairingView.TAILSCALE }) { Chevron() }
+                }
+                return@Column
+            }
             if (!verified) {
                 Card(Modifier.padding(top = 12.dp)) {
                     Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -592,7 +642,7 @@ fun AddDeviceScreen(app: RemoteApp, onBack: () -> Unit) {
                         PrimaryActionButton(
                             text = stringResource(R.string.ui_pair_verify_action),
                             modifier = Modifier.padding(top = 16.dp),
-                            onClick = { promptOwner { verified = true } },
+                            onClick = { promptOwner { if (pairingView == view) verified = true } },
                         )
                     }
                 }
@@ -636,80 +686,223 @@ fun AddDeviceScreen(app: RemoteApp, onBack: () -> Unit) {
                 }
                 return@Column
             }
+            if (view == PairingView.TAILCAT) {
+                TailcatInviteContent(app, onBack)
+                return@Column
+            }
+            if (address == null) {
+                if (view == PairingView.LAN) {
+                    LocalPairingPrompt(lan.enabled || requestedLan, lan.enabled) {
+                        requestedLan = true
+                        app.lan.setEnabled(true)
+                    }
+                } else {
+                    GroupFooter(stringResource(R.string.ui_pair_account_sign_in))
+                }
+                return@Column
+            }
             val current = invitation ?: return@Column
             var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-            LaunchedEffect(current) { while (true) { now = System.currentTimeMillis(); delay(1_000) } }
+            LaunchedEffect(current) {
+                while (true) {
+                    now = System.currentTimeMillis()
+                    delay(1_000)
+                }
+            }
             val left = ((current.expiresAtMs - now) / 1000).coerceAtLeast(0)
-            val newCode: () -> Unit = { promptOwner { scope.launch { issueInvitation() } } }
-            Card {
-                Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(stringResource(R.string.ui_code_label), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Medium,
-                        color = Ink.secondary)
-                    CodeDigits(current.code, live = left > 0, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
-                    Text(stringResource(R.string.ui_add_how, name), style = MaterialTheme.typography.bodySmall, color = Ink.secondary,
-                        textAlign = TextAlign.Center, modifier = Modifier.padding(top = 14.dp))
-                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (left > 0) stringResource(R.string.ui_code_left, left / 60, left % 60) else stringResource(R.string.ui_code_expired),
-                            style = MaterialTheme.typography.bodySmall, color = if (left > 0) Ink.secondary else StatusWarning)
-                        ActionText(stringResource(R.string.ui_new_code), onClick = newCode)
-                    }
-                    PrimaryActionButton(
-                        text = stringResource(R.string.ui_copy_code),
-                        icon = RemoteIcons.Copy,
-                        enabled = left > 0,
-                        modifier = Modifier.padding(top = 8.dp),
-                        onClick = { copy(context, current.code, R.string.ui_code_copied, sensitive = true) },
-                    )
-                }
+            val newCode: () -> Unit = {
+                promptOwner { if (pairingView == view) renewal++ }
             }
-            val lan by app.lan.state.collectAsStateWithLifecycle()
-            val lanAddress = lan.address
-            if (left > 0 && lanAddress != null && current.fingerprint.isNotEmpty()) {
-                val bitmap = remember(lanAddress, current) {
-                    generateQrBitmap("ddremote://lan?v=1&ip=$lanAddress&key=${current.fingerprint}&code=${current.code}")
-                        .asImageBitmap()
-                }
-                Card(Modifier.padding(top = 12.dp)) {
-                    Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(stringResource(R.string.lan_scan), style = MaterialTheme.typography.bodyMedium,
-                            color = Ink.primary)
-                        Image(bitmap, contentDescription = stringResource(R.string.lan_scan),
-                            modifier = Modifier.padding(top = 8.dp).size(200.dp))
-                    }
-                }
+            val qrAvailable = view == PairingView.LAN && current.fingerprint.isNotEmpty()
+            var showCode by remember(view) { mutableStateOf(false) }
+            if (qrAvailable) PairingFormat(showCode, { showCode = it })
+            if (showCode || !qrAvailable) {
+                PairingCodeCard(current, left, newCode)
+            } else {
+                PairingQrCard(current, address, left, newCode)
             }
-            if (current.keyCode.isNotEmpty()) {
-                GroupTitle(stringResource(R.string.ui_key_verify_group), Modifier.padding(top = 22.dp))
-                InfoPanel {
-                    InfoSpecItem(
-                        label = stringResource(R.string.ui_key_verify_code),
-                        value = current.keyCode,
-                        hint = stringResource(R.string.ui_key_verify_hint),
-                        monospace = true,
-                        onCopy = { copy(context, current.keyCode, R.string.ui_copied) },
-                    )
+            if (left > 0) {
+                Row(Modifier.fillMaxWidth().padding(top = 20.dp, bottom = 16.dp), horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Ink.secondary)
+                    Text(stringResource(R.string.ui_add_waiting), style = MaterialTheme.typography.bodySmall, color = Ink.secondary,
+                        modifier = Modifier.padding(start = 8.dp))
                 }
-            }
-            GroupFooter(stringResource(R.string.ui_add_footer))
-            Row(Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 24.dp), horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Ink.secondary)
-                Text(stringResource(R.string.ui_add_waiting), style = MaterialTheme.typography.bodySmall, color = Ink.secondary,
-                    modifier = Modifier.padding(start = 8.dp))
             }
         }
     }
 }
 
+@Composable
+private fun PairingFormat(showCode: Boolean, onSelect: (Boolean) -> Unit, codeLabel: Int = R.string.ui_pair_show_code) {
+    Segmented(
+        options = listOf(stringResource(R.string.ui_pair_show_qr), stringResource(codeLabel)),
+        selected = if (showCode) 1 else 0,
+        onSelect = { onSelect(it == 1) },
+        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+    )
+}
+
+@Composable
+private fun TailcatInviteContent(app: RemoteApp, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val tailcat by app.accountless.state.collectAsStateWithLifecycle()
+    val invite by app.accountless.invitations.view.collectAsStateWithLifecycle()
+    val scope = rememberCoroutineScope()
+    var showCode by remember { mutableStateOf(false) }
+    fun createInvitation() {
+        showCode = false
+        scope.launch {
+            val pin = withContext(Dispatchers.IO) {
+                runCatching { com.ybblab.ddremote.TlsIdentity.publicKeySha256(context) }.getOrDefault("")
+            }
+            app.accountless.startPairingInvitation(pin)
+        }
+    }
+    if (tailcat.status != TailnetState.Status.RUNNING && invite.phase != TailcatInvitations.Phase.COMPLETE) {
+        TailcatConnectionSetting(app)
+        GroupFooter(stringResource(R.string.ui_pair_tailcat_wait))
+        return
+    }
+    if (invite.phase == TailcatInvitations.Phase.READY) {
+        PairingFormat(showCode, { showCode = it }, codeLabel = R.string.ui_pair_tailcat_code)
+    }
+    Card {
+        Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            when (invite.phase) {
+                TailcatInvitations.Phase.IDLE, TailcatInvitations.Phase.UNAVAILABLE -> {
+                    val description = if (invite.phase == TailcatInvitations.Phase.UNAVAILABLE)
+                        R.string.ui_pair_tailcat_failed else R.string.ui_pair_tailcat_invite_help
+                    Text(stringResource(description), style = MaterialTheme.typography.bodySmall,
+                        color = Ink.secondary, textAlign = TextAlign.Center)
+                    PrimaryActionButton(stringResource(R.string.ui_pair_tailcat_create), onClick = ::createInvitation)
+                }
+                TailcatInvitations.Phase.STARTING -> {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Text(stringResource(R.string.ui_pair_tailcat_preparing), style = MaterialTheme.typography.bodySmall,
+                        color = Ink.secondary)
+                }
+                TailcatInvitations.Phase.READY -> {
+                    val help = if (showCode) R.string.ui_pair_tailcat_code_help else R.string.ui_pair_tailcat_qr_help
+                    Text(stringResource(help), style = MaterialTheme.typography.bodySmall, color = Ink.secondary,
+                        textAlign = TextAlign.Center)
+                    if (showCode) {
+                        Text(invite.invitation, style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace),
+                            color = Ink.secondary)
+                        PrimaryActionButton(stringResource(R.string.ui_pair_tailcat_copy), onClick = {
+                            copy(context, invite.invitation, R.string.ui_copied, sensitive = true)
+                        })
+                    } else {
+                        val qr = remember(invite.invitation) { generateQrBitmap(invite.invitation).asImageBitmap() }
+                        Image(qr, contentDescription = stringResource(R.string.ui_pair_show_qr), modifier = Modifier.size(216.dp))
+                    }
+                    ActionText(stringResource(R.string.ui_pair_tailcat_cancel), onClick = { app.accountless.cancelPairingInvitation() })
+                }
+                TailcatInvitations.Phase.PENDING, TailcatInvitations.Phase.APPROVED -> {
+                    Text(invite.controller.ifBlank { stringResource(R.string.ui_pair_tailcat_controller) },
+                        style = MaterialTheme.typography.titleMedium, color = Ink.primary)
+                    Text(invite.verification, style = MaterialTheme.typography.headlineSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = Ink.primary)
+                    if (invite.phase == TailcatInvitations.Phase.PENDING) {
+                        Text(stringResource(R.string.ui_pair_tailcat_verify), style = MaterialTheme.typography.bodySmall,
+                            color = Ink.secondary, textAlign = TextAlign.Center)
+                        PrimaryActionButton(stringResource(R.string.ui_pair_tailcat_approve), onClick = {
+                            app.accountless.invitations.approve(invite.requestId)
+                        })
+                    } else {
+                        Text(stringResource(R.string.ui_pair_tailcat_approved), style = MaterialTheme.typography.bodySmall,
+                            color = Ink.secondary)
+                    }
+                    SecondaryButton(stringResource(R.string.ui_pair_tailcat_cancel), onClick = { app.accountless.cancelPairingInvitation() })
+                }
+                TailcatInvitations.Phase.COMPLETE -> {
+                    Text(stringResource(R.string.ui_pair_tailcat_complete), style = MaterialTheme.typography.titleMedium,
+                        color = Ink.primary)
+                    PrimaryActionButton(stringResource(R.string.ui_done), onClick = onDone)
+                    SecondaryButton(stringResource(R.string.ui_pair_tailcat_create), onClick = ::createInvitation)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LocalPairingPrompt(checkNetwork: Boolean, enabled: Boolean, onEnable: () -> Unit) {
+    Card {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(if (checkNetwork) R.string.ui_lan_pair_network else R.string.ui_lan_pair_hint),
+                style = MaterialTheme.typography.bodySmall, color = Ink.secondary)
+            if (!enabled) SecondaryButton(stringResource(R.string.ui_lan_pair_enable), onClick = onEnable)
+        }
+    }
+}
+
+@Composable
+private fun PairingInviteTime(left: Long, onRefresh: () -> Unit) {
+    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (left > 0) stringResource(R.string.ui_code_left, left / 60, left % 60) else stringResource(R.string.ui_code_expired),
+            style = MaterialTheme.typography.bodySmall, color = if (left > 0) Ink.secondary else StatusWarning)
+        ActionText(stringResource(R.string.ui_new_code), onClick = onRefresh)
+    }
+}
+
+@Composable
+private fun PairingQrCard(invitation: Sessions.Invitation, address: String, left: Long, onRefresh: () -> Unit) {
+    Card {
+        Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(stringResource(R.string.ui_pair_qr_instruction), style = MaterialTheme.typography.bodySmall,
+                textAlign = TextAlign.Center, color = Ink.secondary)
+            if (left > 0) {
+                val bitmap = remember(address, invitation) {
+                    generateQrBitmap("ddremote://lan?v=1&ip=$address&key=${invitation.fingerprint}&code=${invitation.code}")
+                        .asImageBitmap()
+                }
+                Image(bitmap, contentDescription = stringResource(R.string.ui_pair_show_qr),
+                    modifier = Modifier.padding(top = 12.dp).size(216.dp))
+            }
+            PairingInviteTime(left, onRefresh)
+        }
+    }
+}
+
+@Composable
+private fun PairingCodeCard(invitation: Sessions.Invitation, left: Long, onRefresh: () -> Unit) {
+    val context = LocalContext.current
+    Card {
+        Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(stringResource(R.string.ui_code_label), style = MaterialTheme.typography.labelMedium, color = Ink.secondary)
+            if (left > 0) {
+                CodeDigits(invitation.code, modifier = Modifier.widthIn(max = 320.dp).fillMaxWidth().padding(top = 10.dp))
+                ActionText(stringResource(R.string.ui_copy_code), onClick = {
+                    copy(context, invitation.code, R.string.ui_code_copied, sensitive = true)
+                })
+            }
+            PairingInviteTime(left, onRefresh)
+            if (left > 0 && invitation.keyCode.isNotEmpty()) {
+                Spacer(Modifier.height(4.dp))
+                SettingDivider()
+                Text(stringResource(R.string.ui_key_verify_code), style = MaterialTheme.typography.labelMedium,
+                    color = Ink.secondary, modifier = Modifier.padding(top = 14.dp))
+                Text(invitation.keyCode, style = MaterialTheme.typography.titleMedium.copy(fontFamily = FontFamily.Monospace),
+                    color = Ink.primary, modifier = Modifier.padding(top = 4.dp).clickable {
+                        copy(context, invitation.keyCode, R.string.ui_copied, sensitive = true)
+                    })
+            }
+        }
+    }
+    GroupFooter(stringResource(R.string.ui_pair_code_instruction))
+}
+
 /** The code as six crisp digits, evenly spaced, easy to read out and type. */
 @Composable
-private fun CodeDigits(code: String, live: Boolean, modifier: Modifier = Modifier) {
+private fun CodeDigits(code: String, modifier: Modifier = Modifier) {
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         code.forEach { digit ->
             Box(Modifier.weight(1f).height(50.dp).background(Ink.fill, AppShapes.Control),
                 contentAlignment = Alignment.Center) {
                 Text(digit.toString(), style = MaterialTheme.typography.headlineLarge.copy(fontSize = 23.sp),
-                    color = if (live) Ink.primary else Ink.tertiary)
+                    color = Ink.primary)
             }
         }
     }

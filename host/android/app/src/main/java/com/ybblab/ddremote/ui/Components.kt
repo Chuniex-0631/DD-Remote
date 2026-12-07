@@ -156,15 +156,15 @@ fun InsetDivider(start: Dp = 55.dp) {
 
 /** A neutral tinted tile for a drawn symbol; status is told in words and badges, never by tinting the symbol. */
 @Composable
-fun IconTile(icon: ImageVector) {
+fun IconTile(icon: ImageVector, size: Dp = LEADING_SIZE.dp, symbolSize: Dp = AppIconSize.Leading) {
     Surface(
-        modifier = Modifier.size(LEADING_SIZE.dp),
+        modifier = Modifier.size(size),
         shape = AppShapes.Control,
         color = Ink.fill
     ) {
         Box(contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(AppIconSize.Leading))
+                modifier = Modifier.size(symbolSize))
         }
     }
 }
@@ -182,13 +182,16 @@ fun ListRow(
     onClick: (() -> Unit)? = null,
     extra: (@Composable ColumnScope.() -> Unit)? = null,
     titleColor: Color = MaterialTheme.colorScheme.onSurface,
+    titleStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium,
+    subtitleStyle: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodySmall,
+    minHeight: Dp = 46.dp,
     trailing: @Composable RowScope.() -> Unit = {}
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .heightIn(min = 46.dp)
+            .heightIn(min = minHeight)
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -197,10 +200,10 @@ fun ListRow(
             Spacer(Modifier.width(11.dp))
         }
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium,
+            Text(title, style = titleStyle, fontWeight = FontWeight.Medium,
                 color = titleColor, maxLines = 2, overflow = TextOverflow.Ellipsis)
             if (!subtitle.isNullOrEmpty()) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = subtitleColor,
+                Text(subtitle, style = subtitleStyle, color = subtitleColor,
                     maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
             }
             extra?.invoke(this)
@@ -284,8 +287,13 @@ fun SubScreen(
     onBack: (() -> Unit)?,
     actions: @Composable RowScope.() -> Unit = {},
     bottomBar: @Composable () -> Unit = {},
+    setupStep: Int? = null,
     content: @Composable (PaddingValues) -> Unit,
 ) {
+    if (setupStep != null) {
+        SetupScaffold(onBack, setupStep, bottomBar, content)
+        return
+    }
     Scaffold(
         topBar = {
             // A back arrow on its own line, then the page's name on the left.
@@ -759,6 +767,7 @@ fun BottomAction(
     horizontalPadding: Dp = 16.dp,
     height: Dp = 44.dp,
     includeNavPadding: Boolean = true,
+    labelSize: androidx.compose.ui.unit.TextUnit = 14.5.sp,
     onClick: () -> Unit,
 ) {
     Surface(
@@ -780,7 +789,7 @@ fun BottomAction(
                         color = if (filled) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface)
                     Spacer(Modifier.width(8.dp))
                 }
-                Text(text, style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.5.sp))
+                Text(text, style = MaterialTheme.typography.titleMedium.copy(fontSize = labelSize))
             }
         }
     }

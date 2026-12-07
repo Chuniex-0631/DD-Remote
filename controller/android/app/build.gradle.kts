@@ -15,7 +15,7 @@ android {
         applicationId = "com.ybblab.ddremote.controller"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
+        versionCode = 3
         // One version for every platform, kept in the repository's VERSION file.
         versionName = File(repo, "VERSION").readText().trim()
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }

@@ -58,58 +58,160 @@
       <p id="phones-error" class="g-foot error" role="alert"></p>
     </div>
 
-    <section id="add-device-page" class="add-page" aria-labelledby="connection-heading" hidden>
-      <header class="settings-nav">
+    <section id="add-device-page" class="add-page settings-layout" aria-labelledby="connection-heading" hidden>
+      <header class="settings-nav pair-nav">
         <button id="add-device-back" class="btn-text nav-back" type="button">
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 5-7 7 7 7"/></svg>
-          <span data-t="back">Back</span>
+          <span id="pair-back-label" data-t="back">Back</span>
         </button>
         <h2 id="connection-heading" class="settings-title" data-t="addDevice" tabindex="-1">Add device</h2>
       </header>
-      <div class="add-lead">
-        <span class="add-lead-art" aria-hidden="true">
-          <svg viewBox="0 0 72 40"><rect x="4" y="4" width="18" height="32" rx="4"/><path d="M11 31h4"/><rect x="44" y="7" width="24" height="17" rx="2.5"/><path d="M40 31h32"/><path d="M27 20h12" stroke-dasharray="2.5 3.5"/></svg>
-        </span>
-        <h3 class="add-lead-title" data-t="addLeadTitle">Choose how to connect</h3>
-        <p class="add-lead-body" data-t="addLeadBody">Either way works. Once added, the device shows up in My devices.</p>
+
+      <div id="pair-choice" class="pair-page">
+        <div class="card pair-group">
+          <button id="pair-nearby" type="button" class="row pair-action">
+            <span class="tile pair-tile" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 8a16 16 0 0 1 20 0M5 12a11 11 0 0 1 14 0m-11 4a6 6 0 0 1 8 0m-4 4h.01"/></svg></span>
+            <span class="text"><span class="t-body" data-t="pairNearbyTitle">Local network</span><span class="t-small" data-t="pairNearbyHint">Both devices are on the same Wi-Fi</span></span>
+            <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+          </button>
+        </div>
+
+        <section class="pair-section">
+          <h3 class="g-title" data-t="pairCrossGroup">Across networks</h3>
+          <div class="card pair-group">
+            <button id="pair-cat" type="button" class="row pair-action">
+              <span class="tile pair-tile" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M10 13a4 4 0 0 0 6 .5l3-3A4 4 0 0 0 13.3 5l-1.7 1.7m2.4 4.3a4 4 0 0 0-6-.5l-3 3A4 4 0 0 0 10.7 19l1.7-1.7"/></svg></span>
+              <span class="text"><span class="t-body" data-t="pairCatTitle">Tailcat (no sign-in)</span><span class="t-small" data-t="pairCatHint">Pair across networks with an invitation</span></span>
+              <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            </button>
+            <button id="pair-account" type="button" class="row pair-action">
+              <span class="tile pair-tile" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg></span>
+              <span class="text"><span class="t-body" data-t="pairAccountTitle">Tailscale account</span><span class="t-small" data-t="pairAccountHint">Sign in to the same account on both devices</span></span>
+              <span id="pair-account-badge" class="badge ok" data-t="pairSignedInBadge" hidden>Signed in</span>
+              <svg class="chev" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+            </button>
+          </div>
+          <p class="g-foot" data-t="pairChoiceFoot">Open DD-Remote › Add a device on your Android device and choose the same method.</p>
+        </section>
       </div>
-      <div class="methods">
-        <section class="card method" aria-labelledby="lan-title">
-          <div class="method-head">
-            <span class="method-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 8.5a14 14 0 0 1 18 0M6 12a9.5 9.5 0 0 1 12 0m-9 3.5a5 5 0 0 1 6 0m-3 3.5h.01"/></svg></span>
-            <h3 id="lan-title" class="method-title" data-t="lanTitle">Local network</h3>
-            <span class="method-tag" data-t="lanNoLogin">No sign-in</span>
+
+      <div id="pair-method-tabs" class="seg pair-seg" role="radiogroup" aria-label="Pairing method" data-t-aria="pairMethodTabs" hidden>
+        <button id="pair-scan" type="button" role="radio" aria-checked="true" aria-controls="pair-scan-page" data-t="lanScan">Scan QR code</button>
+        <button id="pair-enter-code" type="button" role="radio" aria-checked="false" aria-controls="pair-code-page" data-t="pairCodeEntry">Enter pairing code</button>
+      </div>
+
+      <div id="pair-scan-page" class="pair-page" hidden>
+        <div class="card pair-card">
+          <div class="pair-scan-stage">
+            <div id="lan-placeholder" class="pair-scan-guide" aria-hidden="true">
+              <span class="pair-scan-frame">
+                <svg viewBox="0 0 48 48"><path d="M5 14V9a4 4 0 0 1 4-4h5m20 0h5a4 4 0 0 1 4 4v5m0 20v5a4 4 0 0 1-4 4h-5M14 43H9a4 4 0 0 1-4-4v-5"/><rect x="13" y="13" width="8" height="8" rx="1.8"/><rect x="27" y="13" width="8" height="8" rx="1.8"/><rect x="13" y="27" width="8" height="8" rx="1.8"/><path d="M27 27h3v3h-3zm5 5h3v3h-3zm0-5h3m-5 5v3"/></svg>
+              </span>
+              <p class="pair-card-hint" data-t="pairScanHelp">Use the QR code shown on Android.</p>
+            </div>
+            <div id="lan-preview-wrap" class="method-preview-wrap" hidden>
+              <video id="lan-preview" class="method-preview" autoplay muted playsinline hidden></video>
+              <span class="scan-corners" aria-hidden="true"></span>
+            </div>
           </div>
-          <p class="method-body" data-t="lanSummary">On the same Wi-Fi, open Add device on the Android device and scan the QR code it shows.</p>
-          <div class="method-actions">
-            <button id="lan-camera" type="button" class="btn primary" data-t="lanScan">Scan QR code</button>
-            <button id="lan-image" type="button" class="btn secondary" data-t="lanImage">From image</button>
+          <div class="pair-actions">
+            <button id="lan-camera" type="button" class="btn primary">
+              <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8.5A2.5 2.5 0 0 1 6.5 6h2l1.4-1.8A1.5 1.5 0 0 1 11.1 3.6h1.8a1.5 1.5 0 0 1 1.2.6L15.5 6h2A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5z"/><circle cx="12" cy="12.5" r="3.2"/></svg>
+              <span data-t="lanCamera">Open camera</span>
+            </button>
+            <button id="lan-image" type="button" class="btn secondary">
+              <svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.5"/><path d="m20.5 15.5-4.5-4.5-6 6-2.5-2.5-4 4"/></svg>
+              <span data-t="lanImage">Choose a QR image</span>
+            </button>
           </div>
-          <input id="lan-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
-          <video id="lan-preview" class="method-preview" autoplay muted playsinline hidden></video>
           <p id="lan-status" class="method-message" role="status"></p>
-          <p class="method-note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/></svg><span data-t="lanNote">Works only on the same Wi-Fi. Once either device leaves that network, it can no longer connect.</span></p>
+          <input id="lan-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+        </div>
+        <p id="pair-scan-foot" class="g-foot" data-t="pairScanFootLan">Make sure both devices are on the same Wi-Fi with Local network enabled on Android.</p>
+      </div>
+
+      <div id="pair-code-page" class="pair-page" hidden>
+        <section id="pair-device-row" class="pair-section" hidden>
+          <h3 class="g-title" data-t="pairPhone">Choose Android device</h3>
+          <div id="pair-device-list" class="card choices" role="radiogroup" aria-label="Choose Android device" data-t-aria="pairPhone"></div>
         </section>
 
-        <section class="card method" aria-labelledby="tail-title">
-          <div class="method-head">
-            <span class="method-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg></span>
-            <h3 id="tail-title" class="method-title" data-t="tailTitle">Across networks</h3>
-            <span class="method-tag"><i id="tail-dot" class="dot" aria-hidden="true"></i><span id="tail-status"></span></span>
+        <form id="pair-code-form" class="card pair-card">
+          <div id="pair-target-bar" class="pair-target-bar" hidden>
+            <span class="status-pill ok"><span class="live-dot"></span><span id="pair-target-name"></span></span>
           </div>
-          <p class="method-body" data-t="tailSummary">Connects even when the two devices are on different networks.</p>
-          <p id="tail-detail" class="method-message" role="status"></p>
-          <div id="tail-login" class="method-actions" hidden>
-            <button id="open-login" class="btn primary" type="button" data-t="signinOpen">Sign in to Tailscale</button>
-            <button id="copy-login" class="btn secondary" type="button" data-t="signinCopy">Copy sign-in link</button>
+          <p id="pair-code-intro" class="pair-card-hint" data-t="pairCodeHint">Enter the 6 digits shown on Android.</p>
+          <input id="pair-code" class="pair-input pair-code-input" inputmode="numeric" autocomplete="off" maxlength="6" pattern="[0-9]{6}" required aria-label="6-digit pairing code" data-t-aria="pairCode" data-t-placeholder="pairCode" placeholder="6-digit pairing code">
+          <button id="pair-code-submit" class="btn primary" type="submit" data-t="pairSubmit" disabled>Pair</button>
+          <div id="pair-discovery-box" class="pair-discovery-box" hidden>
+            <span id="pair-discovery-spinner" class="spinner pair-mini-spinner" aria-hidden="true" hidden></span>
+            <p id="pair-discovery-status" class="method-message" role="status"></p>
+            <button id="pair-rediscover" class="btn-text pair-inline-btn" type="button" data-t="pairRetrySearch" hidden>Search again</button>
           </div>
-          <button id="error-retry" class="btn primary method-retry" type="button" data-t="retry" hidden>Try again</button>
-          <div id="tail-download" class="method-links" hidden>
-            <button id="add-open-site" class="btn-text" type="button" data-t="addGetAndroid">Download Android app</button>
-            <button id="add-copy-site" class="btn-text" type="button" data-t="addCopySite">Copy download link</button>
+          <p id="pair-code-status" class="method-message" role="status"></p>
+        </form>
+
+        <form id="pair-cat-form" class="card pair-card" hidden>
+          <p class="pair-card-hint" data-t="pairCatPasteHint">Paste the full invitation from the Android device.</p>
+          <textarea id="pair-cat-invite" class="pair-input pair-textarea" rows="4" maxlength="2400" autocomplete="off" autocapitalize="off" spellcheck="false" required aria-label="Tailcat invitation" data-t-aria="pairCatInvite" data-t-placeholder="pairCatInvite" placeholder="Tailcat invitation"></textarea>
+          <button id="pair-cat-submit" class="btn primary" type="submit" data-t="pairSubmit" disabled>Pair</button>
+          <p id="pair-cat-code-status" class="method-message" role="status"></p>
+        </form>
+      </div>
+
+      <div id="pair-cat-wait-page" class="pair-page" hidden>
+        <div class="card pair-hero">
+          <span id="pair-cat-spinner-tile" class="tile lg" aria-hidden="true"><span id="pair-cat-spinner" class="spinner"></span></span>
+          <span id="pair-cat-shield-tile" class="tile ok lg" aria-hidden="true" hidden><svg viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3z"/><path d="m9.5 12 1.8 1.8 3.5-3.6"/></svg></span>
+          <span id="pair-cat-error-tile" class="tile err lg" aria-hidden="true" hidden><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16.5h.01"/></svg></span>
+          <h3 id="pair-cat-title" class="t-large" data-t="pairCatConnectingTitle">Connecting</h3>
+          <p id="pair-cat-status" class="t-small muted" role="status"></p>
+          <div id="pair-cat-code-panel" class="info-panel pair-code-panel" hidden>
+            <div class="info-item">
+              <span id="pair-cat-verify-label" class="info-label" data-t="pairCatVerifyCode">Verification code</span>
+              <span id="pair-cat-verification" class="pair-verification-code"></span>
+            </div>
           </div>
-          <p class="method-note"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.6v.1"/></svg><span data-t="tailNote">Keep both devices signed in to the same Tailscale account to use it remotely from anywhere.</span></p>
-        </section>
+          <span id="pair-cat-wait-pill" class="status-pill ok" hidden><span class="live-dot pulse"></span><span data-t="pairCatWaitBadge">Waiting for Android approval</span></span>
+        </div>
+        <div id="pair-cat-actions" class="pair-actions" hidden>
+          <button id="pair-cat-retry" class="btn primary" type="button" data-t="pairCatRetry">Try again</button>
+        </div>
+      </div>
+
+      <div id="pair-account-page" class="pair-page" hidden>
+        <div class="card pair-account-card">
+          <div class="pair-account-top">
+            <span id="tail-tile" class="tile pair-tile" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></svg></span>
+            <span id="tail-pill" class="status-pill"><span id="tail-dot" class="live-dot"></span><span id="tail-status"></span></span>
+          </div>
+          <h3 id="tail-heading" class="t-large" data-t="pairAccountSetupTitle">Sign in to Tailscale</h3>
+          <p id="tail-detail" class="t-small muted" role="status"></p>
+          <div class="pair-actions">
+            <button id="open-login" class="btn primary" type="button" data-t="signinOpen" hidden>Sign in to Tailscale</button>
+            <button id="error-retry" class="btn primary" type="button" data-t="retry" hidden>Try again</button>
+            <button id="account-done" class="btn secondary" type="button" data-t="pairAccountDone" hidden>Back to My devices</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="pair-verify-page" class="pair-page" hidden>
+        <div class="card pair-hero">
+          <span class="tile ok lg" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3z"/><path d="m9.5 12 1.8 1.8 3.5-3.6"/></svg></span>
+          <h3 class="t-large" data-t="pairVerifyTitle">Verify device</h3>
+          <p class="t-small muted" data-t="pairVerifyHelp">Check that this verification code matches the one shown on Android.</p>
+          <div class="info-panel pair-code-panel">
+            <div class="info-item">
+              <span class="info-label" data-t="pairVerifyLabel">Verification code</span>
+              <span id="pair-verification-code" class="pair-verification-code"></span>
+            </div>
+          </div>
+          <p id="pair-verify-status" class="method-message" role="status"></p>
+        </div>
+        <div class="pair-actions">
+          <button id="pair-verify-confirm" class="btn primary" type="button" data-t="pairCodesMatch">Codes match, pair</button>
+          <button id="pair-verify-back" class="btn secondary" type="button" data-t="pairCodesDiffer">Go back</button>
+        </div>
       </div>
     </section>
   </main>
@@ -400,6 +502,7 @@
           <div id="dial-why-remote" class="row no-tile"><span class="text"><span class="t-body" data-t="why1">Is Remote turned on in the Android device's Home screen?</span></span></div>
           <div class="row no-tile"><span class="text"><span class="t-body" data-t="why2">Is the Android device online?</span></span></div>
           <div id="dial-why-tail" class="row no-tile"><span class="text"><span class="t-body" data-t="why3">Is it signed in to the same Tailscale account?</span></span></div>
+          <div id="dial-why-accountless" class="row no-tile" hidden><span class="text"><span class="t-body" data-t="accountlessRelayHint">Check that remote without sign-in is enabled on the Android device and both devices can reach the public relay.</span></span></div>
           <div id="dial-why-lan" class="row no-tile" hidden><span class="text"><span class="t-body" data-t="whyLan">Are both devices on the same Wi-Fi, with Local network enabled on the Android device?</span></span></div>
         </div>
         <div id="dial-actions" class="actions" hidden>

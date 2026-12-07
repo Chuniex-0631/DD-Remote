@@ -52,6 +52,7 @@ func main() {
 	forward := flag.String("forward", "127.0.0.1:47820", "local server that tailnet peers reach")
 	port := flag.String("port", "47820", "tailnet port to listen on")
 	defaultInterface := flag.String("default-interface", "", "Android default network interface")
+	accountless := flag.Bool("accountless", false, "enable accountless remote access")
 	flag.Parse()
 	if *dir == "" {
 		fmt.Fprintln(os.Stderr, "-dir is required")
@@ -89,6 +90,14 @@ func main() {
 		lock.release()
 		emit(map[string]any{"type": "error", "message": err.Error()})
 		os.Exit(1)
+	}
+	if *accountless {
+		defer clear(stateKey)
+		if err := runAccountless(commands, *dir, *forward, *port, *defaultInterface, stateKey); err != nil {
+			emit(map[string]any{"type": "error", "message": "accountless connection unavailable"})
+		}
+		lock.release()
+		return
 	}
 	// Earlier builds let tsnet keep the node and machine keys in the clear; that file is erased, never read.
 	_ = os.Remove(filepath.Join(*dir, "tailscaled.state"))
@@ -197,46 +206,45 @@ func main() {
 		go func() {
 			defer func() { <-connections }()
 			defer c.Close()
-			bridgeMu.RLock()
-			secret := bridgeSecret
-			bridgeMu.RUnlock()
-			if len(secret) != 32 {
-				return
-			}
 			if !peerAllowed(lc, c.RemoteAddr().String()) {
 				emit(map[string]any{"type": "peer_rejected"})
 				return
 			}
-			u, err := net.DialTimeout("tcp", *forward, 5*time.Second)
-			if err != nil {
-				return
-			}
-			defer u.Close()
-			// Authenticate this loopback hop with the per-process secret and pass the real tailnet peer IP
-			// so the phone server rejects other local Android apps and rate-limits per real remote peer.
-			var hdr [48]byte
-			copy(hdr[:32], secret)
-			if ap, err := netip.ParseAddrPort(c.RemoteAddr().String()); err == nil {
-				peerIP := ap.Addr().As16()
-				copy(hdr[32:], peerIP[:])
-			} else if ta, ok := c.RemoteAddr().(*net.TCPAddr); ok && ta.IP != nil {
-				if addr, ok := netip.AddrFromSlice(ta.IP); ok {
-					peerIP := addr.As16()
-					copy(hdr[32:], peerIP[:])
-				}
-			}
-			if _, err := u.Write(hdr[:]); err != nil {
-				return
-			}
-			// The tailnet already encrypts and authenticates this link; the phone's own server still asks for
-			// TLS pinning, the pairing token, and the access password.
-			go func() {
-				_, _ = io.Copy(u, c)
-				_ = u.Close()
-			}()
-			io.Copy(c, u)
+			forwardConnection(c, *forward)
 		}()
 	}
+}
+
+// forwardConnection authenticates the hop to the phone's HTTPS server and preserves the peer address.
+func forwardConnection(c net.Conn, target string) {
+	var peer [16]byte
+	if addr, err := netip.ParseAddrPort(c.RemoteAddr().String()); err == nil {
+		peer = addr.Addr().As16()
+	}
+	forwardBridge(c, target, peer[:])
+}
+
+func forwardBridge(c net.Conn, target string, peer []byte) {
+	bridgeMu.RLock()
+	secret := bridgeSecret
+	bridgeMu.RUnlock()
+	if len(secret) != 32 {
+		return
+	}
+	upstream, err := net.DialTimeout("tcp", target, 5*time.Second)
+	if err != nil {
+		return
+	}
+	defer upstream.Close()
+	header := append(append(make([]byte, 0, len(secret)+len(peer)), secret...), peer...)
+	if _, err := upstream.Write(header); err != nil {
+		return
+	}
+	go func() {
+		_, _ = io.Copy(upstream, c)
+		_ = upstream.Close()
+	}()
+	_, _ = io.Copy(c, upstream)
 }
 
 // readInit reads the app's first line: {"cmd":"init","stateKey":"<64 hex>","secret":"<64 hex>"}.

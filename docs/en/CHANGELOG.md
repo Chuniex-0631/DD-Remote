@@ -8,7 +8,13 @@
 All notable changes to DD-Remote are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
-## [0.1.0] - Unreleased
+## [0.2.0]
+
+- Added Tailcat for remote access across networks without signing in. Scan a QR code or paste a one-time invitation, then have the Android device owner verify and approve the pairing.
+- Simplified Add device and first-time setup on the Android host. The Mac controller can scan with the system camera or read QR codes from screenshots and photos.
+- Improved video quality adjustment on Tailcat relays and recovery from frozen frames. Fixed an issue that could make the virtual display unresponsive after the Android host locked.
+
+## [0.1.0] - 2026-12-05
 
 The first public release of DD-Remote. Install Host on the Android 13+ phone you want to control and
 Controller on the device you use to control it. The iPhone and iPad package requires self-signing.

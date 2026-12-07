@@ -35,7 +35,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -81,20 +80,26 @@ fun PasswordScreen(app: RemoteApp, onBack: () -> Unit, setup: Boolean = false, o
         )
     }
 
-    if (entering) {
+    if (entering || (setup && !set)) {
         val leaveEntry = { entering = false; saveFailed = false }
-        BackHandler { if (!saving) leaveEntry() }
+        val goBack = if (setup) onBack else leaveEntry
+        BackHandler { if (!saving) goBack() }
         PasswordEntry(
             changing = set,
             setup = setup,
             busy = saving,
             saveFailed = saveFailed,
-            onBack = { if (!saving) leaveEntry() },
+            onBack = { if (!saving) goBack() },
         ) { password ->
-            if (!saving) {
-                saving = true
-                saveFailed = false
-                val changing = set
+            if (saving) return@PasswordEntry
+            if (setup && context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure != true) {
+                needsScreenLock = true
+                return@PasswordEntry
+            }
+            saving = true
+            saveFailed = false
+            val changing = set
+            val save: () -> Unit = {
                 scope.launch {
                     try {
                         withContext(Dispatchers.Default) {
@@ -118,6 +123,8 @@ fun PasswordScreen(app: RemoteApp, onBack: () -> Unit, setup: Boolean = false, o
                     }
                 }
             }
+            if (setup) confirmOwner(context, checkTitle, onCancelled = { saving = false }, onConfirmed = save)
+            else save()
         }
         return
     }
@@ -125,7 +132,7 @@ fun PasswordScreen(app: RemoteApp, onBack: () -> Unit, setup: Boolean = false, o
     SubScreen(
         title = if (setup) "" else stringResource(R.string.ui_password_title),
         onBack = onBack,
-        actions = { if (setup) SetupStepIndicator(3) },
+        setupStep = if (setup) 3 else null,
         bottomBar = {
             if (setup) {
                 SetupBottomBar(
@@ -143,10 +150,8 @@ fun PasswordScreen(app: RemoteApp, onBack: () -> Unit, setup: Boolean = false, o
         ) {
             if (setup) {
                 StepHeader(
-                    step = 3,
-                    name = stringResource(R.string.ui_step_name_password),
                     title = stringResource(R.string.ui_password_new_title),
-                    description = stringResource(R.string.ui_password_note),
+                    description = stringResource(R.string.ui_setup_password_desc),
                 )
             } else {
                 Card {
@@ -185,7 +190,7 @@ private fun PasswordEntry(
     var visible by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<Int?>(null) }
     val focus = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focus.requestFocus() }
+    if (!setup) LaunchedEffect(Unit) { focus.requestFocus() }
     val submit = {
         if (!busy) {
             error = when (AccessLock.problem(first)) {
@@ -211,15 +216,16 @@ private fun PasswordEntry(
     SubScreen(
         title = if (setup) "" else pageTitle,
         onBack = onBack,
-        actions = { if (setup) SetupStepIndicator(3) },
+        setupStep = if (setup) 3 else null,
         bottomBar = {
             Box(Modifier.imePadding()) {
                 BottomAction(
-                    text = stringResource(R.string.ui_password_save),
+                    text = stringResource(if (setup) R.string.ui_setup_password_save else R.string.ui_password_save),
                     enabled = !busy,
                     busy = busy,
                     horizontalPadding = horizontal,
                     height = if (setup) SETUP_BUTTON_HEIGHT else 44.dp,
+                    labelSize = if (setup) SETUP_LABEL_SIZE else 14.5.sp,
                 ) { submit() }
             }
         },
@@ -228,23 +234,16 @@ private fun PasswordEntry(
             Modifier
                 .padding(padding)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = horizontal, vertical = SETUP_TOP_PADDING),
+                .padding(horizontal = horizontal, vertical = if (setup) SETUP_TOP_PADDING else 8.dp),
         ) {
             if (setup) {
-                Text(
-                    pageTitle,
-                    style = MaterialTheme.typography.headlineLarge.copy(
-                        fontSize = 22.sp,
-                        lineHeight = 29.sp,
-                        letterSpacing = (-0.3).sp,
-                        lineBreak = LineBreak.Heading,
-                    ),
-                    color = Ink.primary,
-                    modifier = Modifier.padding(bottom = 18.dp),
-                )
+                StepHeader(pageTitle, stringResource(R.string.ui_setup_password_desc))
             }
-            Card {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            val fields: @Composable () -> Unit = {
+                Column(
+                    modifier = if (setup) Modifier else Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
                     OutlinedTextField(
                         value = first,
                         onValueChange = { first = it.filterNot(Char::isISOControl); error = null },
@@ -252,8 +251,9 @@ private fun PasswordEntry(
                         enabled = !busy,
                         shape = AppShapes.Control,
                         colors = fieldColors,
-                        textStyle = MaterialTheme.typography.bodyLarge,
-                        label = { Text(stringResource(R.string.ui_password_field)) },
+                        textStyle = if (setup) MaterialTheme.typography.bodyMedium.copy(fontSize = SETUP_LABEL_SIZE)
+                            else MaterialTheme.typography.bodyLarge,
+                        label = { Text(stringResource(R.string.ui_password_field), fontSize = if (setup) SETUP_BODY_SIZE else androidx.compose.ui.unit.TextUnit.Unspecified) },
                         visualTransformation = transformation,
                         trailingIcon = {
                             IconButton(onClick = { visible = !visible }) {
@@ -275,8 +275,9 @@ private fun PasswordEntry(
                         enabled = !busy,
                         shape = AppShapes.Control,
                         colors = fieldColors,
-                        textStyle = MaterialTheme.typography.bodyLarge,
-                        label = { Text(stringResource(R.string.ui_password_again)) },
+                        textStyle = if (setup) MaterialTheme.typography.bodyMedium.copy(fontSize = SETUP_LABEL_SIZE)
+                            else MaterialTheme.typography.bodyLarge,
+                        label = { Text(stringResource(R.string.ui_password_again), fontSize = if (setup) SETUP_BODY_SIZE else androidx.compose.ui.unit.TextUnit.Unspecified) },
                         visualTransformation = transformation,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { submit() }),
@@ -284,9 +285,16 @@ private fun PasswordEntry(
                     )
                 }
             }
+            if (setup) fields() else Card { fields() }
             val message = error ?: if (saveFailed) R.string.ui_password_save_failed else null
-            if (setup) SetupFooter(stringResource(message ?: R.string.ui_password_hint), warning = message != null)
+            if (setup) SetupFooter(stringResource(message ?: R.string.ui_setup_password_min), warning = message != null)
             else GroupFooter(stringResource(message ?: R.string.ui_password_hint), warning = message != null)
+            if (setup) {
+                SetupFooter(stringResource(R.string.ui_setup_password_owner))
+                Spacer(Modifier.height(12.dp))
+                SetupOption(stringResource(R.string.ui_setup_password_guard),
+                    stringResource(R.string.ui_setup_password_protection), RemoteIcons.Shield)
+            }
         }
     }
 }
