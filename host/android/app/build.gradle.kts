@@ -16,10 +16,11 @@ android {
         minSdk = 33
         resourceConfigurations += listOf("en", "zh")
         targetSdk = 35
-        versionCode = 3
+        versionCode = 4
         // One version for every platform, kept in the repository's VERSION file.
         versionName = rootProject.file("../../VERSION").readText().trim()
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
         externalNativeBuild { cmake { targets += "remote_shell" } }
     }
     externalNativeBuild {
@@ -37,6 +38,8 @@ android {
             storePassword = System.getenv("DDREMOTE_KEYSTORE_PASSWORD")
             keyAlias = System.getenv("DDREMOTE_KEY_ALIAS")
             keyPassword = System.getenv("DDREMOTE_KEY_PASSWORD")
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
     buildTypes {
@@ -66,7 +69,8 @@ android.sourceSets.getByName("main").assets.srcDir(controllerAssets)
 // Licences for what the APK ships: the repository's own, the texts in LICENSES/, and the Tailscale helper's modules.
 val licenseAssets = layout.buildDirectory.dir("generated/licenseAssets")
 val copyLicenseAssets = tasks.register<Copy>("copyLicenseAssets") {
-    from(rootProject.file("../../LICENSE"), rootProject.file("../../NOTICE"), rootProject.file("../../LICENSES"))
+    from(rootProject.file("../../LICENSE"), rootProject.file("../../NOTICE"))
+    from(rootProject.file("../../LICENSES")) { exclude("NSIS-Zlib.txt") }
     from(rootProject.file("tsnet/THIRD_PARTY_LICENSES.txt")) { rename { "tsnet-THIRD_PARTY_LICENSES.txt" } }
     into(licenseAssets.map { it.dir("licenses") })
 }

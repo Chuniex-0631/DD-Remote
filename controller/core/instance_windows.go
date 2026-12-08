@@ -14,8 +14,12 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const windowsLockOffset = 0x7FFFFFFF
+
 func tryLockFile(f *os.File) (bool, error) {
-	var ol windows.Overlapped
+	// Lock a non-overlapping byte offset beyond the PID written at offset 0 so another process
+	// can read the PID while the mandatory Windows byte-range lock is held.
+	ol := windows.Overlapped{Offset: windowsLockOffset}
 	err := windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY, 0, 1, 0, &ol)
 	if err == nil {
 		return true, nil
@@ -27,7 +31,7 @@ func tryLockFile(f *os.File) (bool, error) {
 }
 
 func releaseLockFile(f *os.File) error {
-	var ol windows.Overlapped
+	ol := windows.Overlapped{Offset: windowsLockOffset}
 	return windows.UnlockFileEx(windows.Handle(f.Fd()), 0, 1, 0, &ol)
 }
 

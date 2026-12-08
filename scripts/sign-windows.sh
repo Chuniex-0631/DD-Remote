@@ -16,6 +16,7 @@ else
   set -- -ts "$DDREMOTE_WINDOWS_TIMESTAMP_URL"
 fi
 osslsigncode sign -pkcs12 "$DDREMOTE_WINDOWS_PFX" -readpass "$DDREMOTE_WINDOWS_PASSWORD_FILE" \
+  -n "DD-Remote" -i "https://dd-remote.ybblab.com" \
   -h sha256 "$@" -in "$file" -out "$file.signed"
 if [ -n "${DDREMOTE_DESKTOP_SELF_SIGNED_CERT:-}" ]; then
   set -- -CAfile "$DDREMOTE_DESKTOP_SELF_SIGNED_CERT"

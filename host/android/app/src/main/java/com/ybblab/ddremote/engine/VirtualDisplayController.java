@@ -153,7 +153,11 @@ final class VirtualDisplayController {
             if (h264Enabled && h264Encoder == null && getDisplayId() > Display.DEFAULT_DISPLAY) {
                 try {
                     int streamId = ++h264StreamId;
-                    H264Encoder enc = new H264Encoder(streamWidth(), streamHeight(), streamBitRate > 0 ? streamBitRate : bitRateFor(streamWidth(), streamHeight()), 60, new H264Encoder.PacketListener() {
+                    int[] aligned = H264Encoder.alignDimensions(streamWidth(), streamHeight());
+                    int encW = aligned[0];
+                    int encH = aligned[1];
+                    int initBitRate = streamBitRate > 0 ? streamBitRate : bitRateFor(encW, encH);
+                    H264Encoder enc = new H264Encoder(encW, encH, initBitRate, 60, new H264Encoder.PacketListener() {
                         private String announcedCodec;
 
                         @Override
@@ -169,15 +173,30 @@ final class VirtualDisplayController {
                         @Override
                         public void onPacket(long ptsUs, int flags, byte[] annexB) {
                             FrameListener l = frameListener;
-                            if (l != null && h264StreamEnabled && streamId == h264StreamId && annexB.length <= 512 * 1024 && allowedContent()) {
+                            if (l == null || !h264StreamEnabled || streamId != h264StreamId) return;
+                            if (annexB.length > 512 * 1024) {
+                                onH264DeliveryTooLarge();
+                                return;
+                            }
+                            if (allowedContent()) {
                                 l.onH264Packet(streamId, ptsUs, flags, annexB);
                             }
                         }
+
+                        @Override
+                        public void onError(Throwable error) {
+                            handleH264EncoderError(streamId, error);
+                        }
                     });
-                    h264Encoder = enc;
                     surfaceTee.setMaxFps(streamFps);
-                    surfaceTee.setH264Size(streamWidth(), streamHeight());
-                    surfaceTee.setH264Target(enc.getInputSurface());
+                    surfaceTee.setH264Size(encW, encH);
+                    if (surfaceTee.setH264Target(enc.getInputSurface())) {
+                        h264Encoder = enc;
+                    } else {
+                        Log.w(TAG, "SurfaceTee rejected H.264 target surface, falling back to JPEG");
+                        try { enc.close(); } catch (Throwable ignored) {}
+                        h264Encoder = null;
+                    }
                 } catch (Throwable t) {
                     Log.w(TAG, "H.264 encoder unavailable, keeping JPEG stream", t);
                     h264Encoder = null;
@@ -194,9 +213,36 @@ final class VirtualDisplayController {
                 surfaceTee.requestH264KeyframeDraw();
             }
         }
-        if (jpegEnabled && hasFrame()) {
+        if ((jpegEnabled || h264Encoder == null) && hasFrame()) {
             scheduleStreamPush();
         }
+    }
+
+    private synchronized void handleH264EncoderError(int failedStreamId, Throwable error) {
+        if (failedStreamId != h264StreamId || h264Encoder == null) return;
+        Log.w(TAG, "H.264 encoder failed at runtime, falling back to JPEG", error);
+        H264Encoder dead = h264Encoder;
+        h264Encoder = null;
+        h264CodecString = "";
+        if (surfaceTee != null) {
+            surfaceTee.setH264Target(null);
+            surfaceTee.setJpegContinuous(true);
+        }
+        try { dead.close(); } catch (Throwable ignored) {}
+        if (streamEnabled && hasFrame()) scheduleStreamPush();
+    }
+
+    synchronized void onH264DeliveryTooLarge() {
+        H264Encoder enc = h264Encoder;
+        if (enc == null) return;
+        int current = streamBitRate > 0 ? streamBitRate : bitRateFor(streamWidth(), streamHeight());
+        int reduced = Math.max(600_000, (int) (current * 0.65));
+        if (reduced < current) {
+            streamBitRate = reduced;
+            enc.setBitRate(reduced);
+            Log.w(TAG, "H.264 frame exceeded Binder/delivery cap; stepping bitrate down to " + reduced);
+        }
+        requestKeyFrame();
     }
 
     synchronized void requestKeyFrame() {
@@ -235,7 +281,18 @@ final class VirtualDisplayController {
             DisplayManager dm = (DisplayManager) resolveContext().getSystemService(Context.DISPLAY_SERVICE);
             android.util.DisplayMetrics m = new android.util.DisplayMetrics();
             dm.getDisplay(Display.DEFAULT_DISPLAY).getRealMetrics(m);
-            return new int[]{Math.min(m.widthPixels, m.heightPixels) & ~1, Math.max(m.widthPixels, m.heightPixels) & ~1, m.densityDpi};
+            int shortSide = Math.min(m.widthPixels, m.heightPixels) & ~1;
+            int longSide = Math.max(m.widthPixels, m.heightPixels) & ~1;
+            int dpi = m.densityDpi;
+            // Clamp unfolded foldable screens (e.g., 2224x2488 = 5.53M px) into EngineMain's display pixel budget.
+            final long maxPixels = 4_700_000L;
+            if ((long) shortSide * longSide > maxPixels) {
+                double scale = Math.sqrt(maxPixels / (double) ((long) shortSide * longSide));
+                shortSide = Math.max(360, ((int) (shortSide * scale)) & ~1);
+                longSide = Math.max(360, ((int) (longSide * scale)) & ~1);
+                dpi = Math.max(120, Math.min(640, (int) Math.round(dpi * scale)));
+            }
+            return new int[]{shortSide, longSide, dpi};
         } catch (Throwable t) {
             Log.w(TAG, "native screen unavailable", t);
             return new int[]{1080, 2400, 420};
@@ -484,7 +541,11 @@ final class VirtualDisplayController {
                     lastStreamPushRealtimeMs = SystemClock.elapsedRealtime();
                     try (lease) {
                         frameAt = lease.value().atMs;
-                        jpeg = lease.value().jpeg(this.width, STREAM_JPEG_QUALITY);
+                        int maxW = Math.min(this.width, Math.max(streamWidth(), 720));
+                        jpeg = lease.value().jpeg(maxW, STREAM_JPEG_QUALITY);
+                        if (jpeg != null && jpeg.length > 512 * 1024) {
+                            jpeg = lease.value().jpegFresh(Math.min(maxW, 960), 48);
+                        }
                     }
                     if (jpeg != null && jpeg.length <= 512 * 1024 && streamEnabled && source == frames) {
                         FrameListener listener = frameListener;
@@ -534,6 +595,10 @@ final class VirtualDisplayController {
 
     synchronized boolean onScreenLocked() {
         if (getDisplayId() <= Display.DEFAULT_DISPLAY) return true;
+        // Force a fresh ACQUIRE_CAUSES_WAKEUP WakeLock acquisition because screen-off puts PowerGroups to sleep
+        // while keeping existing non-ref-counted WakeLock handles marked held on the client side.
+        lastInteractiveAtMs = 0L;
+        releaseWakeLock();
         return keepSurfaceAttached("screen locked");
     }
 
@@ -768,7 +833,8 @@ final class VirtualDisplayController {
             if (action == MotionEvent.ACTION_DOWN) {
                 resetStuckPointerLocked(id);
                 touchClockOffsetMs = now - eventTimeMs;
-                activeTouchDownUptimeMs = Math.min(now, downTimeMs + touchClockOffsetMs);
+                long candidateDown = Math.min(now, downTimeMs + touchClockOffsetMs);
+                activeTouchDownUptimeMs = Math.max(now - 5_000L, candidateDown);
                 lastTouchEventUptimeMs = activeTouchDownUptimeMs;
                 pointerDown = true;
             } else if (!pointerDown) {
@@ -796,6 +862,13 @@ final class VirtualDisplayController {
                 boolean injected = injectInputEventOnce(
                         event,
                         action == MotionEvent.ACTION_MOVE ? INJECT_ASYNC : INJECT_WAIT);
+                if (!injected && action == MotionEvent.ACTION_DOWN) {
+                    // On Android 13 / HyperOS lock screen, a sleeping PowerGroup may need a fresh WakeLock wake-up.
+                    lastInteractiveAtMs = 0L;
+                    if (keepDisplayInteractive("touch-retry")) {
+                        injected = injectInputEventOnce(event, INJECT_WAIT);
+                    }
+                }
                 if (!injected && action == MotionEvent.ACTION_DOWN) {
                     pointerDown = false;
                     activeTouchDownUptimeMs = 0L;
@@ -1081,8 +1154,17 @@ final class VirtualDisplayController {
             }
             long now = SystemClock.uptimeMillis();
             if (now - lastInteractiveAtMs < INTERACTIVE_REUSE_MS) return true;
-            refreshWakeLock(pm);
+            if (isDisplayInteractive(pm)) {
+                refreshWakeLock(pm);
+                lastInteractiveAtMs = SystemClock.uptimeMillis();
+                return true;
+            }
+            // Re-acquiring an already-held non-ref-counted WakeLock only resets its client timeout without
+            // calling IPowerManager.acquireWakeLock(), so ACQUIRE_CAUSES_WAKEUP would never fire after screen lock.
+            // Release and acquire a fresh per-display WakeLock whenever the display group is asleep.
             for (int i = 0; i < INTERACTIVE_ATTEMPTS; i++) {
+                releaseWakeLock();
+                refreshWakeLock(pm);
                 if (isDisplayInteractive(pm)) {
                     lastInteractiveAtMs = SystemClock.uptimeMillis();
                     return true;
@@ -1090,6 +1172,11 @@ final class VirtualDisplayController {
                 wakeDisplayGroup(pm);
                 reportUserActivity();
                 SystemClock.sleep(INTERACTIVE_SETTLE_MS);
+            }
+            // Even if PowerManager reports non-interactive on an OEM PowerGroup, allow input if the virtual display is ON.
+            if (isVirtualDisplayOn()) {
+                lastInteractiveAtMs = SystemClock.uptimeMillis();
+                return true;
             }
         } catch (Throwable t) {
             Log.w(TAG, "keepDisplayInteractive(" + reason + ") failed: " + safeMessage(t));
@@ -1345,6 +1432,11 @@ final class VirtualDisplayController {
 
         synchronized byte[] jpeg(int maxWidth, int quality) {
             if (cachedJpeg != null) return cachedJpeg;
+            cachedJpeg = jpegFresh(maxWidth, quality);
+            return cachedJpeg;
+        }
+
+        synchronized byte[] jpegFresh(int maxWidth, int quality) {
             Image.Plane[] planes = image.getPlanes();
             if (planes == null || planes.length == 0) return null;
             ByteBuffer buffer = planes[0].getBuffer().duplicate();
@@ -1366,8 +1458,7 @@ final class VirtualDisplayController {
             try {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 scaled.compress(Bitmap.CompressFormat.JPEG, quality, out);
-                cachedJpeg = out.toByteArray();
-                return cachedJpeg;
+                return out.toByteArray();
             } finally {
                 if (scaled != source) scaled.recycle();
                 source.recycle();

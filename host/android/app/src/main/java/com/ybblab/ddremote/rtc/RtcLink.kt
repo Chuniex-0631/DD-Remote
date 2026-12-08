@@ -42,6 +42,7 @@ internal class RtcLink(
     @Volatile private var control: DataChannel? = null
     @Volatile private var video: DataChannel? = null
     @Volatile private var audio: DataChannel? = null
+    private val channelLock = Any()
     @Volatile private var authed = false
     private val closed = AtomicBoolean(false)
     @Volatile private var iceUp = false
@@ -91,18 +92,38 @@ internal class RtcLink(
     val ready: Boolean get() = !closed.get() && lastReady.get()
 
     private fun attach(channel: DataChannel) {
-        when (channel.label()) {
-            "ctl" -> control = channel
-            "video" -> video = channel
-            "audio" -> audio = channel
-            else -> { channel.close(); return }
+        if (closed.get()) {
+            runCatching { channel.close() }
+            runCatching { channel.dispose() }
+            return
+        }
+        val accepted = synchronized(channelLock) {
+            if (closed.get()) {
+                false
+            } else when (channel.label()) {
+                "ctl" -> if (control == null) { control = channel; true } else false
+                "video" -> if (video == null) { video = channel; true } else false
+                "audio" -> if (audio == null) { audio = channel; true } else false
+                else -> false
+            }
+        }
+        if (!accepted) {
+            runCatching { channel.close() }
+            runCatching { channel.dispose() }
+            return
         }
         channel.registerObserver(object : DataChannel.Observer {
             override fun onBufferedAmountChange(previous: Long) {}
             override fun onStateChange() { refreshReady() }
             override fun onMessage(buffer: DataChannel.Buffer) {
                 if (channel.label() != "ctl" || buffer.binary) return
-                val bytes = ByteArray(buffer.data.remaining()).also { buffer.data.get(it) }
+                val size = buffer.data.remaining()
+                if (size <= 0 || size > MAX_CONTROL_BYTES) {
+                    Log.w(TAG, "data channel control message rejected: size=$size")
+                    close()
+                    return
+                }
+                val bytes = ByteArray(size).also { buffer.data.get(it) }
                 handleControl(String(bytes, Charsets.UTF_8))
             }
         })
@@ -178,48 +199,65 @@ internal class RtcLink(
     }
 
     fun sendControl(text: String) {
-        if (closed.get()) return
-        val channel = control?.takeIf { it.state() == DataChannel.State.OPEN } ?: return
-        channel.send(DataChannel.Buffer(ByteBuffer.wrap(text.toByteArray(Charsets.UTF_8)), false))
+        synchronized(channelLock) {
+            if (closed.get()) return
+            val channel = control?.takeIf { it.state() == DataChannel.State.OPEN } ?: return
+            channel.send(DataChannel.Buffer(ByteBuffer.wrap(text.toByteArray(Charsets.UTF_8)), false))
+        }
     }
 
     /** Sends one video frame. RESYNC means the link is behind: frames were dropped, ask for a key frame. */
     fun sendVideo(streamId: Int, ptsUs: Long, key: Boolean, data: ByteArray): OutboundQueue.Offer {
-        val channel = video?.takeIf { ready && it.state() == DataChannel.State.OPEN }
-            ?: return OutboundQueue.Offer.DROPPED
-        val id = frameIds.incrementAndGet()
-        if (key) awaitingKey = false
-        else if (awaitingKey) return OutboundQueue.Offer.DROPPED
-        if (channel.bufferedAmount() > MAX_BUFFERED_BYTES) {
-            // The link cannot keep up: drop this frame and everything that depends on it.
-            awaitingKey = true
-            return OutboundQueue.Offer.RESYNC
-        }
-        for (chunk in VideoChunker.chunk(id, streamId, ptsUs, key, data)) {
-            if (!channel.send(DataChannel.Buffer(chunk, true))) {
+        synchronized(channelLock) {
+            val channel = video?.takeIf { ready && it.state() == DataChannel.State.OPEN }
+                ?: return OutboundQueue.Offer.DROPPED
+            val id = frameIds.incrementAndGet()
+            if (key) awaitingKey = false
+            else if (awaitingKey) return OutboundQueue.Offer.DROPPED
+            if (channel.bufferedAmount() > MAX_BUFFERED_BYTES) {
+                // The link cannot keep up: drop this frame and everything that depends on it.
                 awaitingKey = true
                 return OutboundQueue.Offer.RESYNC
             }
+            for (chunk in VideoChunker.chunk(id, streamId, ptsUs, key, data)) {
+                if (!channel.send(DataChannel.Buffer(chunk, true))) {
+                    awaitingKey = true
+                    return OutboundQueue.Offer.RESYNC
+                }
+            }
+            if (id % 300 == 0) Log.i(TAG, "sent frame $id, buffered ${channel.bufferedAmount()}")
+            return OutboundQueue.Offer.QUEUED
         }
-        if (id % 300 == 0) Log.i(TAG, "sent frame $id, buffered ${channel.bufferedAmount()}")
-        return OutboundQueue.Offer.QUEUED
     }
 
     /** Sends one pre-framed audio packet over the direct `audio` data channel when open and unbacked. */
     fun sendAudio(packet: ByteArray): Boolean {
-        val channel = audio?.takeIf { ready && it.state() == DataChannel.State.OPEN } ?: return false
-        if (channel.bufferedAmount() > MAX_AUDIO_BUFFERED_BYTES) return false
-        return channel.send(DataChannel.Buffer(ByteBuffer.wrap(packet), true))
+        synchronized(channelLock) {
+            val channel = audio?.takeIf { ready && it.state() == DataChannel.State.OPEN } ?: return false
+            if (channel.bufferedAmount() > MAX_AUDIO_BUFFERED_BYTES) return false
+            return channel.send(DataChannel.Buffer(ByteBuffer.wrap(packet), true))
+        }
     }
 
     fun close() {
         if (!closed.compareAndSet(false, true)) return
         // Native close may wait for a signaling callback already in flight, including one that called close().
         teardown.execute {
-            runCatching { control?.close() }
-            runCatching { video?.close() }
-            runCatching { audio?.close() }
+            val ctl: DataChannel?
+            val vid: DataChannel?
+            val aud: DataChannel?
+            synchronized(channelLock) {
+                ctl = control; control = null
+                vid = video; video = null
+                aud = audio; audio = null
+            }
+            for (ch in listOfNotNull(ctl, vid, aud)) {
+                runCatching { ch.unregisterObserver() }
+                runCatching { ch.close() }
+                runCatching { ch.dispose() }
+            }
             runCatching { peer.close() }.onFailure { Log.w(TAG, "Could not close peer connection", it) }
+            runCatching { peer.dispose() }.onFailure { Log.w(TAG, "Could not dispose peer connection", it) }
             refreshReady()
         }
     }
@@ -238,7 +276,8 @@ internal class RtcLink(
     companion object {
         private const val TAG = "RemoteRtc"
         private const val MAX_PENDING_ICE = 256
-        const val MAX_BUFFERED_BYTES = 256 * 1024L
+        private const val MAX_CONTROL_BYTES = 512 * 1024
+        const val MAX_BUFFERED_BYTES = 512 * 1024L
         const val MAX_AUDIO_BUFFERED_BYTES = 32 * 1024L
     }
 }

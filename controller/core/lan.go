@@ -342,12 +342,20 @@ func (h *hub) hasPairingDevice(addr netip.Addr, channel string) bool {
 func (h *hub) refreshLAN(seen map[string]phone) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	now := time.Now()
+	changed := h.expireLANLocked(now)
 	for ip, p := range seen {
-		if len(h.lan) < 64 || h.lan[ip].IP != "" {
-			h.lan[ip] = lanDevice{phone: p, expires: time.Now().Add(lanLease)}
+		prev, existed := h.lan[ip]
+		if len(h.lan) < 64 || existed {
+			if !existed || prev.phone != p {
+				changed = true
+			}
+			h.lan[ip] = lanDevice{phone: p, expires: now.Add(lanLease)}
 		}
 	}
-	h.publishSnapshotLocked()
+	if changed {
+		h.publishSnapshotLocked()
+	}
 }
 
 func (h *hub) rememberLAN(p phone) {
@@ -359,17 +367,27 @@ func (h *hub) rememberLAN(p phone) {
 	h.publishSnapshotLocked()
 }
 
+func (h *hub) expireLANLocked(now time.Time) bool {
+	changed := false
+	for ip, entry := range h.lan {
+		if !now.Before(entry.expires) {
+			delete(h.lan, ip)
+			changed = true
+		}
+	}
+	return changed
+}
+
+// Discovery records supply candidate routes. The shell snapshot applies confirmed presence separately.
 func (h *hub) phonesLocked() []phone {
 	result := slices.Clone(h.phones)
 	for _, p := range h.accountless {
 		result = append(result, p)
 	}
 	now := time.Now()
-	for ip, entry := range h.lan {
+	for _, entry := range h.lan {
 		if now.Before(entry.expires) {
 			result = append(result, entry.phone)
-		} else {
-			delete(h.lan, ip)
 		}
 	}
 	slices.SortFunc(result, func(a, b phone) int { return strings.Compare(a.IP, b.IP) })

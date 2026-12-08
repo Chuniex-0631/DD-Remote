@@ -114,6 +114,7 @@ class RemoteApp : Application(), AdbPairingHost {
         pairingManager = AirModePairingManager(this, scope, AirModeNotificationController(this, log, R.drawable.ic_mark), log)
         networkAdb = NetworkAdb(this, scope, log)
         if (pairingManager.isPreviouslyPaired) pairingManager.reconnect(false)
+        watchWifiForWirelessAdb()
         accessController = com.ybblab.ddremote.access.AccessController(access, pairingManager, networkAdb, scope)
         sessions = Sessions(this)
         tailnet.onPeerRejected = ::recordRejectedPeer
@@ -122,6 +123,27 @@ class RemoteApp : Application(), AdbPairingHost {
     }
 
     @Volatile private var lastRejectedPeerAt = 0L
+
+    private fun watchWifiForWirelessAdb() {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java) ?: return
+        val request = android.net.NetworkRequest.Builder()
+            .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+            .build()
+        val activeWifi = java.util.concurrent.ConcurrentHashMap.newKeySet<android.net.Network>()
+        runCatching {
+            cm.registerNetworkCallback(request, object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    activeWifi.add(network)
+                    pairingManager.onWifiNetworkChanged("wifi_available", true)
+                }
+
+                override fun onLost(network: android.net.Network) {
+                    activeWifi.remove(network)
+                    pairingManager.onWifiNetworkChanged("wifi_lost", activeWifi.isNotEmpty())
+                }
+            })
+        }
+    }
 
     /** Another person's device in the tailnet tried the port; it is logged and shown like any refused connection. */
     private fun recordRejectedPeer() {

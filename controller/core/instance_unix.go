@@ -30,11 +30,18 @@ func releaseLockFile(f *os.File) error {
 	return syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
 }
 
+func psBinary() string {
+	if _, err := os.Stat("/bin/ps"); err == nil {
+		return "/bin/ps"
+	}
+	return "ps"
+}
+
 func verifyCorePID(pid int, dir, procBase string) bool {
 	if pid <= 1 || pid == os.Getpid() {
 		return false
 	}
-	out, err := exec.Command("ps", "-p", strconv.Itoa(pid), "-o", "uid=,command=").Output()
+	out, err := exec.Command(psBinary(), "-ww", "-p", strconv.Itoa(pid), "-o", "uid=,command=").Output()
 	if err != nil {
 		return false
 	}
@@ -54,7 +61,7 @@ func verifyCorePID(pid int, dir, procBase string) bool {
 }
 
 func findMatchingCorePIDs(dir, procBase string) []int {
-	out, err := exec.Command("ps", "-ax", "-o", "pid=,uid=,command=").Output()
+	out, err := exec.Command(psBinary(), "-awwx", "-o", "pid=,uid=,command=").Output()
 	if err != nil {
 		return nil
 	}

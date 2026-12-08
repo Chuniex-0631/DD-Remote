@@ -79,7 +79,8 @@
       updateDownloadFailed: '下载失败，请检查网络和剩余空间后重试。',
       updateIntegrity: '安装包校验失败，请重新下载。',
       updateInvalidApk: '安装包与当前应用的包名、签名或版本不匹配，或与系统不兼容。',
-      updateInvalidPublisher: '安装包的签名与当前应用的发布者不匹配。',
+      updateInvalidPublisher: '应用无法验证安装包的发布者。请从官方发布页下载并手动更新。',
+      updateOfficialRelease: '打开官方发布页',
       updatePermission: '允许此应用安装未知应用，返回后再点「安装更新」。',
       updateOpenFailed: '无法打开安装文件。若文件已被清除，请重新下载。', updateReady: '下载及校验已完成。', updateVerifying: '正在校验安装包…',
       updateInstall: '安装更新', updateOpen: '打开磁盘映像', updateFolder: '显示下载文件', updateShare: '分享安装包',
@@ -219,7 +220,8 @@
       updateDownloadFailed: 'Download failed. Check your connection and available space, then try again.',
       updateIntegrity: 'Could not verify the package. Download it again.',
       updateInvalidApk: 'The APK does not match the installed app’s package, signing key or version, or is incompatible with this device.',
-      updateInvalidPublisher: 'The package signature does not match the installed app’s publisher.',
+      updateInvalidPublisher: 'Could not verify the package publisher. Download it from the official release page to update manually.',
+      updateOfficialRelease: 'Open official release page',
       updatePermission: 'Allow this app to install unknown apps, then return and choose Install update.',
       updateOpenFailed: 'Could not open the package. If the file was removed, download it again.', updateReady: 'Downloaded and verified.', updateVerifying: 'Verifying package…',
       updateInstall: 'Install update', updateOpen: 'Open disk image', updateFolder: 'Show download', updateShare: 'Share package',
@@ -539,8 +541,8 @@
 
   function phoneStatus(p) {
     if (p.checking) return T.refreshingDevices;
-    if (p.route === 'accountless') return T.accountlessTitle;
     if (p.cached && p.online) return T.lastOnline;
+    if (p.discovered && !p.online) return T.newlyFound;
     return p.online ? [T.online, T.routes[p.route]].filter(Boolean).join(' · ') : T.offlineHint;
   }
 
@@ -548,14 +550,13 @@
     const b = document.createElement('button');
     b.type = 'button';
     b.dataset.ip = p.ip;
-    b.className = 'row' + (p.online ? '' : ' offline');
-    b.disabled = p.cached || !p.online;
+    b.className = 'row' + (p.online || p.discovered ? '' : ' offline');
+    b.disabled = p.cached || !(p.online || p.discovered);
     b.innerHTML = `<span class="phone-row-art"></span><span class="text"><span class="t-body"></span><span class="t-small"><i class="dot${p.online && !p.cached ? ' ok' : ''}"></i><span></span></span></span>` +
       `<span class="phone-meta-right">${p.ip === last ? `<span class="phone-last">${T.last}</span>` : ''}${!b.disabled ? chevron : ''}</span>`;
     b.querySelector('.phone-row-art').appendChild(artElement(p, false));
     b.querySelector('.t-body').textContent = phoneLabel(p, false);
-    const status = p.online || p.checking ? phoneStatus(p) : T.offline;
-    b.querySelector('.t-small span').textContent = [iosHome && p.discovered && T.newlyFound, status].filter(Boolean).join(' · ');
+    b.querySelector('.t-small span').textContent = p.online || p.discovered || p.checking ? phoneStatus(p) : T.offline;
     b.addEventListener('click', () => { if (!b.disabled) connect(p); });
     return b;
   }
@@ -594,7 +595,8 @@
     });
     const trustedIPs = new Set(trusted.map(p => p.ip));
     // Unpaired LAN phones are offered only inside local pairing.
-    const discovered = [...visible.values()].filter(p => p.online && !trustedIPs.has(p.ip) && p.route !== 'lan')
+    const discovered = [...visible.values()].filter(p => p.discoverable && !trustedIPs.has(p.ip) && p.route !== 'lan')
+      .map(p => ({ ...p, discovered: true }))
       .sort((a, b) => phoneLabel(a).localeCompare(phoneLabel(b)));
     $('discovered-phones').hidden = iosHome || discovered.length === 0;
     if (!iosHome) renderPhoneRows($('discovered-list'), discovered, last);
@@ -616,20 +618,20 @@
       $('hero-go').disabled = !!lead.cached;
     }
     const rows = lead ? [] : devices.slice();
-    if (iosHome) rows.push(...discovered.map(p => ({ ...p, discovered: true })));
+    if (iosHome) rows.push(...discovered);
     $('phone-list').hidden = rows.length === 0;
     renderPhoneRows($('phone-list'), rows, last);
     const empty = pinsLoaded && !checking && devices.length === 0 && discovered.length === 0;
     $('empty-stage').hidden = !empty;
     $('phones').classList.toggle('empty', empty);
     $('phones-card').hidden = empty || (!lead && rows.length === 0 && $('discovered-phones').hidden);
-    const online = devices.filter(p => p.online && !p.cached && p.route !== 'accountless').length;
+    const online = devices.filter(p => p.online && !p.cached).length;
     $('home-summary').textContent = !checking && devices.length > 1 ? T.devicesSummary(online, devices.length) : '';
     if (iosHome && pinsLoaded && devicesReady && cacheSettled && state.state !== 'starting' && state.state !== 'error') {
       const snapshot = {
         signedIn: state.state === 'running',
-        phones: [...devices, ...discovered].map(({ ip, name, online, route, displayName, model }) =>
-          ({ ip, name, online, route, displayName, model, trusted: knownPins.has(ip) }))
+        phones: [...devices, ...discovered].map(({ ip, name, online, route, displayName, model, discoverable }) =>
+          ({ ip, name, online, route, displayName, model, discoverable, trusted: knownPins.has(ip) }))
       };
       const stored = JSON.stringify(snapshot);
       if (stored !== JSON.stringify(savedHome)) remember(homeCacheKey, stored);
@@ -676,7 +678,8 @@
     $('update-later').textContent = updateDownload ? T.updateCancel : updateFile ? T.updateClose : T.updateLater;
     $('update-action').disabled = !!updateDownload || updateMessage === 'opening';
     const actions = { install: T.updateInstall, open: T.updateOpen, windows: T.updateInstall, linux: T.updateFolder, share: T.updateShare };
-    $('update-action').textContent = updateFile ? actions[offer.action] : updateMessage ? T.updateRetry : T.updateDownload;
+    $('update-action').textContent = updateMessage === 'invalid_publisher' ? T.updateOfficialRelease
+      : updateFile ? actions[offer.action] : updateMessage ? T.updateRetry : T.updateDownload;
   }
 
   function renderReleaseNotes(notes) {
@@ -788,6 +791,7 @@
         const lines = pending.split('\n');
         pending = lines.pop();
         for (const line of lines) {
+          if (!line.trim()) continue;
           const event = JSON.parse(line);
           if (event.state === 'downloading') {
             updatePercent = Math.min(100, Math.floor(100 * (event.received || 0) / offer.size));
@@ -818,7 +822,10 @@
     renderUpdates();
     if (autoUpdates) checkUpdates(true);
   });
-  $('update-action').addEventListener('click', downloadUpdate);
+  $('update-action').addEventListener('click', () => {
+    if (updateMessage === 'invalid_publisher') openExternal('https://github.com/ybblab/DD-Remote/releases');
+    else downloadUpdate();
+  });
   $('update-later').addEventListener('click', closeUpdate);
   updateDialog.addEventListener('cancel', e => { e.preventDefault(); closeUpdate(); });
 
@@ -950,6 +957,8 @@
       render();
     } catch (_) {}
   }
+
+  const shieldIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3z"/><path d="m9.5 12 1.8 1.8 3.5-3.6"/></svg>';
 
   function renderPins() {
     const list = $('pins-list'), empty = $('pins-empty'), count = $('pins-count'), val = $('pref-pins-val');
@@ -1085,6 +1094,7 @@
   // ---- reaching an Android device: the core opens a tunnel, then its page loads in the frame and says hello.
   const WARN_AFTER = 3, LOAD_MS = 15000;
   let current = null, currentOrigin = '', routeEndpoint = '', routeRequest = null, routeTimer = 0, dialTry = 1, dialTimer = 0, dialTick = 0, helloed = false;
+  let routeNeedsRetry = false;
   let dialGeneration = 0;
   const frame = $('phone-frame');
   let pendingTunnel = null;
@@ -1128,7 +1138,7 @@
       tellHost({ type: 'tunnel', port: 0 });
       current = null;
       currentOrigin = '';
-      routeEndpoint = ''; clearTimeout(routeTimer);
+      routeEndpoint = ''; routeNeedsRetry = false; clearTimeout(routeTimer);
       clearTimeout(dialTimer);
       clearInterval(dialTick);
       tellHost({ type: 'plain' });
@@ -1169,6 +1179,7 @@
     pendingTunnel = null;
     if (attempt === 1) remember('last-phone', p.ip);
     current = p; routeEndpoint = p.ip; dialTry = attempt; helloed = false;
+    routeNeedsRetry = false;
     clearTimeout(routeTimer);
     $('phones-error').textContent = '';
     showRemote(true);
@@ -1222,9 +1233,13 @@
       sendDevices();
       if (result.changed) postToFrame({ type: 'route_changed' });
     } catch (_) {
-      // Keep retrying the current route while discovery updates its candidates.
+      // The controller can be between networks while this probe runs.
     } finally {
       if (routeRequest === generation) routeRequest = null;
+      if (generation === dialGeneration && routeNeedsRetry) {
+        clearTimeout(routeTimer);
+        routeTimer = setTimeout(recoverRoute, 1500);
+      }
     }
   }
 
@@ -1239,7 +1254,7 @@
   function updatePhones(next) {
     const ip = current?.ip;
     const wasOnline = phones.some(p => p.ip === ip && p.online);
-    const oldLAN = new Set(phones.filter(p => p.route === 'lan' && p.online).map(p => p.ip));
+    const oldLAN = new Set(phones.filter(p => p.route === 'lan' && p.discoverable).map(p => p.ip));
     phones = next;
     if (lanCodePane()) renderPairingPhones();
     if (cachedPhones.length && pinsLoaded) {
@@ -1248,15 +1263,39 @@
     }
     sendDevices();
     if (ip && (!phones.some(p => p.ip === routeEndpoint && p.online) ||
-        phones.some(p => p.route === 'lan' && p.online && !oldLAN.has(p.ip)))) {
+        phones.some(p => p.route === 'lan' && p.discoverable && !oldLAN.has(p.ip)))) {
       clearTimeout(routeTimer);
       routeTimer = setTimeout(recoverRoute, 500);
     } else if (!wasOnline && phones.some(p => p.ip === ip && p.online)) networkChanged();
   }
 
+  function sanitizeFrameHostMessage(m) {
+    const finite = v => typeof v === 'number' && Number.isFinite(v);
+    switch (m.type) {
+      case 'screen': {
+        const out = { type: 'screen' };
+        if (finite(m.width) && m.width > 0 && m.width <= 16384) out.width = m.width;
+        if (finite(m.height) && m.height > 0 && m.height <= 16384) out.height = m.height;
+        if (finite(m.bar) && m.bar >= 0 && m.bar <= 1024) out.bar = m.bar;
+        if (typeof m.extend === 'boolean') out.extend = m.extend;
+        return out;
+      }
+      case 'pair': case 'plain': case 'haptic':
+        return { type: m.type };
+      case 'remote_keyboard':
+        return { type: 'remote_keyboard', active: m.active === true };
+      case 'native_keyboard':
+        return { type: 'native_keyboard', show: m.show === true };
+      case 'status_bar':
+        return { type: 'status_bar', darkIcons: m.darkIcons === true };
+      default:
+        return null;
+    }
+  }
+
   // What the Android device's page asks of the window around it. Strict origin match against the active tunnel.
   window.addEventListener('message', e => {
-    if (!current || e.source !== frame.contentWindow || !e.data || typeof e.data.dd !== 'object') return;
+    if (!current || e.source !== frame.contentWindow || !e.data || !e.data.dd || typeof e.data.dd !== 'object') return;
     if (!currentOrigin || e.origin !== currentOrigin) return;
     const m = e.data.dd;
     switch (m.type) {
@@ -1311,12 +1350,21 @@
         checkUpdates();
         break;
       case 'language': applyLanguage(m.lang || '', false); tellHost({ type: 'language', lang: resolveLang(langPref), pref: langPref }); break;
-      case 'screen': case 'pair': case 'plain': case 'remote_keyboard': case 'haptic': case 'native_keyboard': case 'status_bar': tellHost(m); break;
+      case 'screen': case 'pair': case 'plain': case 'remote_keyboard': case 'haptic': case 'native_keyboard': case 'status_bar': {
+        const safe = sanitizeFrameHostMessage(m);
+        if (safe) tellHost(safe);
+        break;
+      }
       // The page's lock asks this computer's owner; only the window around the page can do that.
       case 'unlock_request': tellHost({ type: 'unlock_request' }); break;
       case 'link':
-        if (m.state === 'lost' || m.state === 'failed') recoverRoute();
-        else clearTimeout(routeTimer);
+        if (m.state === 'lost' || m.state === 'failed' || m.state === 'picture') {
+          routeNeedsRetry = true;
+          recoverRoute();
+        } else if (m.state !== 'opening') {
+          routeNeedsRetry = false;
+          clearTimeout(routeTimer);
+        }
         break;
       case 'devices': sendDevices(); break;
       case 'phone_info': if (current?.ip) savePhoneInfo(current.ip, m); break;
@@ -1443,16 +1491,19 @@
     $('lan-placeholder').hidden = false;
   }
 
-  function decodeLanQR(image, width, height) {
+  let lanQrCanvas = null;
+  function decodeLanQR(image, width, height, attemptBoth = false) {
     if (!width || !height || width * height > 40_000_000 || !window.jsQR) return '';
-    const canvas = document.createElement('canvas');
+    const canvas = lanQrCanvas || (lanQrCanvas = document.createElement('canvas'));
     const scale = Math.min(1, 960 / Math.max(width, height));
-    canvas.width = Math.max(1, Math.round(width * scale));
-    canvas.height = Math.max(1, Math.round(height * scale));
+    const w = Math.max(1, Math.round(width * scale));
+    const h = Math.max(1, Math.round(height * scale));
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    return window.jsQR(data.data, data.width, data.height, { inversionAttempts: 'dontInvert' })?.data || '';
+    ctx.drawImage(image, 0, 0, w, h);
+    const data = ctx.getImageData(0, 0, w, h);
+    return window.jsQR(data.data, data.width, data.height, { inversionAttempts: attemptBoth ? 'attemptBoth' : 'dontInvert' })?.data || '';
   }
 
   const pairingButtons = ['lan-camera', 'lan-image', 'pair-code-submit', 'pair-verify-confirm'];
@@ -1575,7 +1626,7 @@
   }
 
   function renderPairingPhones() {
-    const local = phones.filter(p => p.online && p.route === 'lan');
+    const local = phones.filter(p => p.discoverable && p.route === 'lan');
     const target = local.length === 1 ? local[0].ip : local.some(p => p.ip === selectedPairPhone) ? selectedPairPhone : '';
     selectedPairPhone = target;
     const list = $('pair-device-list');
@@ -1686,7 +1737,7 @@
     try {
       await image.decode();
       if (generation !== lanGeneration) return;
-      const invitation = decodeLanQR(image, image.naturalWidth, image.naturalHeight);
+      const invitation = decodeLanQR(image, image.naturalWidth, image.naturalHeight, true);
       if (invitation) await pairLanQR(invitation);
       else pairStatus('lan-status', 'lanQrInvalid', true);
     } catch (_) { if (generation === lanGeneration) pairStatus('lan-status', 'lanQrInvalid', true); }
@@ -1878,6 +1929,8 @@
     pinsCache = [];
     forget('last-phone');
     forget('tokens');
+    forget('phone-info');
+    phoneInfo = {};
     try { await api('/api/logout', {}); } catch (_) {}
     if (iosHome) {
       forget(homeCacheKey);
@@ -1998,8 +2051,16 @@
       else if (m.type === 'phone_pin') {
         // A device just paired: return to the list so the user can choose when to connect.
         if (m.pin && !knownPins.has(m.ip) && addingDevice && !lanPairing && pairPane !== 'catWait') showAddDevice(false);
-        if (m.pin) knownPins.set(m.ip, m.pin);
-        else knownPins.delete(m.ip);
+        if (m.pin) {
+          knownPins.set(m.ip, m.pin);
+          const idx = pinsCache.findIndex(x => x.ip === m.ip);
+          if (idx >= 0) pinsCache[idx] = { ...pinsCache[idx], pin: m.pin };
+          else if (pinsCache.length) pinsCache.push({ ip: m.ip, pin: m.pin, name: phones.find(p => p.ip === m.ip)?.name || '' });
+        } else {
+          knownPins.delete(m.ip);
+          pinsCache = pinsCache.filter(x => x.ip !== m.ip);
+        }
+        renderPins();
         if (current && m.ip === current.ip && m.pin) postToFrame({ type: 'phone_pin', pin: m.pin });
       }
       else if (m.type === 'pin_mismatch') {
@@ -2018,7 +2079,7 @@
       stream.close();
       events = null;
       devicesReady = false;
-      if (!iosHome) phones = phones.map(p => ['lan', 'accountless'].includes(p.route) ? p : { ...p, route: '' });
+      if (!iosHome) phones = phones.map(p => ({ ...p, online: false, discoverable: false }));
       sendDevices();
       render();
       eventRetry = setTimeout(listen, 1500);
@@ -2027,6 +2088,10 @@
   window.ddRefreshState = () => {
     listen();
     if (!current) refreshDevices(true);
+    else if (helloed) {
+      postToFrame({ type: 'session_resumed' });
+      recoverRoute();
+    }
   };
   tellHost({ type: 'plain' });
   applyLanguage(langPref, true);

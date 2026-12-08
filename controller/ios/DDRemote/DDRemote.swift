@@ -45,11 +45,18 @@ final class CoreHost: NSObject, DdcoreHostProtocol {
     }
 
     func saveKey(_ account: String?, key: Data?) throws {
-        SecItemDelete(query(account) as CFDictionary)
-        var q = query(account)
-        q[kSecValueData as String] = key ?? Data()
-        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        let status = SecItemAdd(q as CFDictionary, nil)
+        let data = key ?? Data()
+        let attrs: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(query(account) as CFDictionary, attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var q = query(account)
+            q[kSecValueData as String] = data
+            q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+            status = SecItemAdd(q as CFDictionary, nil)
+        }
         guard status == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
     }
 
@@ -160,6 +167,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKScriptMess
         ]
         NSLayoutConstraint.activate(safeEdges + [keyboardBottom])
         keyProxy.alpha = 0.01
+        keyProxy.isUserInteractionEnabled = false
         keyProxy.accessibilityElementsHidden = true
         keyProxy.autocorrectionType = .no
         keyProxy.autocapitalizationType = .none
@@ -287,6 +295,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKScriptMess
                 } else if let u = URL(string: url), u.scheme == "http", u.host == "127.0.0.1", u.port != nil {
                     self.shellURL = u
                     self.showShell()
+                } else {
+                    self.showText(zh() ? "无法启动网络组件。" : "Could not start the network component.")
                 }
             }
         }
@@ -295,6 +305,7 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKScriptMess
     private func showShell() {
         guard let url = shellURL else { return }
         tunnelPort = nil
+        UIApplication.shared.isIdleTimerDisabled = false
         setShowingRemote(false)
         keyProxy.resignFirstResponder()
         showingMessage = false
@@ -303,6 +314,8 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKScriptMess
 
     private func showText(_ message: String) {
         showingMessage = true
+        UIApplication.shared.isIdleTimerDisabled = false
+        if cover.superview != nil { cover.removeFromSuperview() }
         let escaped = message
             .replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
@@ -314,15 +327,21 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKScriptMess
 
     /// Reopen the event stream after WebKit has been suspended, including while Safari completed sign-in.
     func didBecomeActive() {
-        guard let url = shellURL else { return }
-        let request = URLRequest(url: url.deletingLastPathComponent().appendingPathComponent("logo.svg"),
-                                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 2)
-        URLSession.shared.dataTask(with: request) { [weak self] _, response, _ in
+        guard let url = shellURL, let port = url.port else { return }
+        var components = URLComponents()
+        components.scheme = "http"
+        components.host = "127.0.0.1"
+        components.port = port
+        components.path = "/logo.svg"
+        guard let probeURL = components.url else { return }
+        let request = URLRequest(url: probeURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+        URLSession.shared.dataTask(with: request) { [weak self] _, response, err in
             DispatchQueue.main.async {
                 guard let self, self.shellURL == url else { return }
                 if (response as? HTTPURLResponse)?.statusCode == 200 {
                     self.eval("window.ddRefreshState?.()")
-                } else {
+                } else if let nsErr = err as NSError?, nsErr.domain == NSURLErrorDomain,
+                          nsErr.code == NSURLErrorCannotConnectToHost || nsErr.code == NSURLErrorNetworkConnectionLost {
                     self.startCore()
                 }
             }
@@ -337,9 +356,17 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKScriptMess
     }
 
     private func isAllowedExternal(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
+        guard url.scheme?.lowercased() == "https",
+              url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443,
+              let host = url.host?.lowercased() else { return false }
         if host == "dd-remote.ybblab.com" { return true }
-        if host == "github.com", url.path == "/ybblab/DD-Remote" || url.path.hasPrefix("/ybblab/DD-Remote/") { return true }
+        if host == "github.com" {
+            let raw = url.absoluteString.lowercased()
+            if raw.contains("/..") || raw.contains("%2e") { return false }
+            let path = url.standardized.path
+            return path == "/ybblab/DD-Remote" || path.hasPrefix("/ybblab/DD-Remote/")
+        }
         return host == "login.tailscale.com" || host.hasSuffix(".tailscale.com")
     }
 
@@ -357,6 +384,34 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKScriptMess
         } else {
             decisionHandler(.cancel)
         }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        decisionHandler(navigationResponse.canShowMIMEType ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
+        guard frame.isMainFrame, isShell(frame.request.url) else {
+            completionHandler(false)
+            return
+        }
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: zh() ? "取消" : "Cancel", style: .cancel) { _ in completionHandler(false) })
+        alert.addAction(UIAlertAction(title: zh() ? "确定" : "OK", style: .default) { _ in completionHandler(true) })
+        present(alert, animated: true)
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
+        guard frame.isMainFrame, isShell(frame.request.url) else {
+            completionHandler()
+            return
+        }
+        let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: zh() ? "确定" : "OK", style: .default) { _ in completionHandler() })
+        present(alert, animated: true)
     }
 
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
@@ -383,11 +438,15 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKScriptMess
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code == NSURLErrorCancelled { return }
         // A phone that went away: back to the list, which says why.
         if !showingMessage, !isShell(webView.url) { showShell() }
     }
 
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { showShell() }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        UIApplication.shared.isIdleTimerDisabled = false
+        showShell()
+    }
 
     // MARK: the pages' messages
 
@@ -449,7 +508,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKScriptMess
     }
 
     private func shareUpdate(_ name: String) {
-        guard name.range(of: #"\ADD-Remote-Controller-[0-9]+\.[0-9]+\.[0-9]+-ios\.ipa\z"#, options: .regularExpression) != nil else { return }
+        guard name.range(of: #"\ADD-Remote-Controller-[0-9]+\.[0-9]+\.[0-9]+-ios\.ipa\z"#, options: .regularExpression) != nil else {
+            eval("window.ddUpdateOpened?.('open_failed')")
+            return
+        }
         let file = updatesDirectory.appendingPathComponent(name)
         guard FileManager.default.fileExists(atPath: file.path), presentedViewController == nil else {
             eval("window.ddUpdateOpened?.('open_failed')")
@@ -496,6 +558,10 @@ final class ViewController: UIViewController, WKNavigationDelegate, WKScriptMess
                 guard data.count >= MemoryLayout<sockaddr_in>.size else { return nil }
                 var raw = data.loadUnaligned(as: sockaddr_in.self)
                 guard Int32(raw.sin_family) == AF_INET else { return nil }
+                let addr = UInt32(bigEndian: raw.sin_addr.s_addr)
+                let a = (addr >> 24) & 0xFF, b = (addr >> 16) & 0xFF
+                let isPrivateLAN = a == 10 || (a == 172 && (16...31).contains(b)) || (a == 192 && b == 168)
+                guard isPrivateLAN else { return nil }
                 var buffer = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
                 guard inet_ntop(AF_INET, &raw.sin_addr, &buffer, socklen_t(buffer.count)) != nil else { return nil }
                 return String(cString: buffer)

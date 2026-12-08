@@ -179,9 +179,12 @@ final class Core {
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
+    private let errPipe = Pipe()
     private var buffer = Data()
+    private var errBuffer = Data()
+    private let errLock = NSLock()
     var onEvent: (([String: Any]) -> Void)?
-    var onExit: (() -> Void)?
+    var onExit: ((Int32, String) -> Void)?
 
     func start(executable: String, directory: String, version: String, licensesDir: String) throws {
         process.executableURL = URL(fileURLWithPath: executable)
@@ -191,11 +194,26 @@ final class Core {
         process.arguments = args
         process.standardInput = input
         process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
-        process.terminationHandler = { [weak self] _ in DispatchQueue.main.async { self?.onExit?() } }
+        process.standardError = errPipe
+        process.terminationHandler = { [weak self] proc in
+            guard let self else { return }
+            self.output.fileHandleForReading.readabilityHandler = nil
+            self.errPipe.fileHandleForReading.readabilityHandler = nil
+            let rest = self.errPipe.fileHandleForReading.readDataToEndOfFile()
+            self.errLock.lock()
+            if self.errBuffer.count < 4096 { self.errBuffer.append(rest.prefix(4096 - self.errBuffer.count)) }
+            let stderrText = String(data: self.errBuffer, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            self.errLock.unlock()
+            let code = proc.terminationStatus
+            DispatchQueue.main.async { self.onExit?(code, stderrText) }
+        }
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard !data.isEmpty, let self else { return }
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let self else { return }
             self.buffer.append(data)
             while let newline = self.buffer.firstIndex(of: 0x0A) {
                 let line = self.buffer.subdata(in: self.buffer.startIndex..<newline)
@@ -205,6 +223,17 @@ final class Core {
                 }
             }
         }
+        errPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+            let data = handle.availableData
+            if data.isEmpty {
+                handle.readabilityHandler = nil
+                return
+            }
+            guard let self else { return }
+            self.errLock.lock()
+            if self.errBuffer.count < 4096 { self.errBuffer.append(data.prefix(4096 - self.errBuffer.count)) }
+            self.errLock.unlock()
+        }
         try process.run()
     }
 
@@ -213,13 +242,20 @@ final class Core {
         onEvent = nil
         process.terminationHandler = nil
         output.fileHandleForReading.readabilityHandler = nil
+        errPipe.fileHandleForReading.readabilityHandler = nil
         try? input.fileHandleForWriting.close() // the core exits when its stdin closes
         guard process.isRunning else { return }
         let pid = process.processIdentifier
-        process.terminate()
-        let deadline = Date().addingTimeInterval(1.0)
-        while process.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.025)
+        let stdinDeadline = Date().addingTimeInterval(0.3)
+        while process.isRunning && Date() < stdinDeadline {
+            Thread.sleep(forTimeInterval: 0.02)
+        }
+        if process.isRunning {
+            process.terminate()
+            let deadline = Date().addingTimeInterval(0.7)
+            while process.isRunning && Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.025)
+            }
         }
         if process.isRunning && pid > 1 {
             kill(pid, SIGKILL)
@@ -488,6 +524,8 @@ final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
 
     private func startCore() {
         core.stop()
+        shellURL = nil
+        tunnelPort = nil
         guard let executable = Bundle.main.path(forAuxiliaryExecutable: "ddremote-core") else {
             showMessage(strings.missingCore)
             return
@@ -496,12 +534,27 @@ final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
                                                  attributes: [.posixPermissions: 0o700])
         let version = Bundle.main.object(forInfoDictionaryKey: "DDRemoteVersion") as? String ?? ""
         let licensesDir = Bundle.main.resourceURL?.appendingPathComponent("licenses", isDirectory: true).path ?? ""
+        var receivedShell = false
+        var startupError = ""
         core = Core()
-        core.onEvent = { [weak self] event in self?.handle(event) }
-        // Signing out or restarting ends the core; start it again cleanly.
-        core.onExit = { [weak self] in
+        core.onEvent = { [weak self] event in
+            if (event["type"] as? String) == "shell" { receivedShell = true }
+            if (event["type"] as? String) == "error" { startupError = (event["message"] as? String) ?? "" }
+            self?.handle(event)
+        }
+        // Signing out or restarting ends a running core; start it again cleanly.
+        // If it exited before serving the shell, stop retrying and surface the reason.
+        core.onExit = { [weak self] code, stderrText in
             guard let self, !self.quitting else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.startCore() }
+            if !receivedShell {
+                let reason = !startupError.isEmpty ? startupError : (!stderrText.isEmpty ? stderrText : "exit \(code)")
+                self.showMessage("\(self.strings.startCoreFailed)\n\n\(reason)")
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                guard let self, !self.quitting else { return }
+                self.startCore()
+            }
         }
         do {
             try core.start(
@@ -739,8 +792,8 @@ final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     private func place(_ size: NSRect, within visible: NSRect) {
         let old = window.frame
         var frame = size
-        frame.origin.x = min(max(old.midX - frame.width / 2, visible.minX), visible.maxX - frame.width)
-        frame.origin.y = min(max(old.maxY - frame.height, visible.minY), visible.maxY - frame.height)
+        frame.origin.x = max(visible.minX, min(old.midX - frame.width / 2, visible.maxX - frame.width))
+        frame.origin.y = max(visible.minY, min(old.maxY - frame.height, visible.maxY - frame.height))
         window.setFrame(frame, display: true, animate: true)
     }
 
@@ -788,7 +841,10 @@ final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     }
 
     private func openUpdate(_ name: String) {
-        guard name.range(of: #"\ADD-Remote-Controller-[0-9]+\.[0-9]+\.[0-9]+-macos-universal\.dmg\z"#, options: .regularExpression) != nil else { return }
+        guard name.range(of: #"\ADD-Remote-Controller-[0-9]+\.[0-9]+\.[0-9]+-macos-universal\.dmg\z"#, options: .regularExpression) != nil else {
+            web.evaluateJavaScript("window.ddUpdateOpened?.('open_failed')", completionHandler: nil)
+            return
+        }
         let file = supportDirectory.appendingPathComponent("updates", isDirectory: true).appendingPathComponent(name)
         guard FileManager.default.fileExists(atPath: file.path) else {
             web.evaluateJavaScript("window.ddUpdateOpened?.('open_failed')", completionHandler: nil)
@@ -809,11 +865,24 @@ final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     }
 
     private func isAllowedExternalURL(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else { return false }
+        guard url.scheme?.lowercased() == "https",
+              url.user == nil, url.password == nil,
+              url.port == nil || url.port == 443,
+              let host = url.host?.lowercased() else { return false }
         if host == "dd-remote.ybblab.com" { return true }
-        if host == "github.com", url.path == "/ybblab/DD-Remote" || url.path.hasPrefix("/ybblab/DD-Remote/") { return true }
+        if host == "github.com" {
+            let raw = url.absoluteString.lowercased()
+            if raw.contains("/..") || raw.contains("%2e") { return false }
+            let path = url.standardized.path
+            return path == "/ybblab/DD-Remote" || path.hasPrefix("/ybblab/DD-Remote/")
+        }
         if host == "login.tailscale.com" || host.hasSuffix(".tailscale.com") { return true }
         return false
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        decisionHandler(navigationResponse.canShowMIMEType ? .allow : .cancel)
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
@@ -989,6 +1058,7 @@ final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping (Bool) -> Void) {
+        guard isShellFrame(frame) else { completionHandler(false); return }
         let box = NSAlert()
         box.messageText = message
         box.addButton(withTitle: strings.ok)
@@ -998,6 +1068,7 @@ final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
                  completionHandler: @escaping () -> Void) {
+        guard isShellFrame(frame) else { completionHandler(); return }
         let box = NSAlert()
         box.messageText = message
         box.addButton(withTitle: strings.ok)
@@ -1006,9 +1077,13 @@ final class Controller: NSObject, NSApplicationDelegate, WKNavigationDelegate, W
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code == NSURLErrorCancelled { return }
         // A phone that went away: back to the list, which says why.
+        if let failing = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL, failing.port == shellURL?.port { return }
         if webView.url?.port != shellURL?.port { showShell() }
     }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { showShell() }
 }
 
 let application = NSApplication.shared

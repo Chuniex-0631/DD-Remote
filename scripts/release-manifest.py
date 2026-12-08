@@ -24,6 +24,9 @@ def release_notes(changelog, version):
 def validate_ios_package(path, version):
     try:
         with ZipFile(path) as ipa:
+            names = ipa.namelist()
+            if any("_CodeSignature/" in n or n.endswith("embedded.mobileprovision") for n in names):
+                raise SystemExit(f"Release iOS package {path.name} must be unsigned")
             info = plistlib.loads(ipa.read("Payload/DD-Remote.app/Info.plist"))
     except (BadZipFile, KeyError, ValueError, plistlib.InvalidFileException) as error:
         raise SystemExit(f"Invalid iOS package {path.name}: {error}")

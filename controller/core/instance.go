@@ -179,7 +179,7 @@ func commandMatchesCoreDir(cmdLine, wantDir, allowedBase string) bool {
 		return false
 	}
 	prefix := strings.TrimSpace(line[:idx])
-	if flagPos := strings.Index(prefix, " -"); flagPos >= 0 {
+	if flagPos := indexFlagStart(prefix); flagPos >= 0 {
 		prefix = strings.TrimSpace(prefix[:flagPos])
 	}
 	prefix = strings.Trim(prefix, `"'`)
@@ -191,15 +191,28 @@ func commandMatchesCoreDir(cmdLine, wantDir, allowedBase string) bool {
 	if rest == "" {
 		return false
 	}
-	// Extract the directory value up to the next flag (" -") or end of command line.
+	// Extract the directory value up to the next flag token or end of command line.
 	dirVal := rest
 	if rest[0] == '"' || rest[0] == '\'' {
 		q := rest[0]
 		if end := strings.IndexByte(rest[1:], q); end >= 0 {
 			dirVal = rest[1 : 1+end]
 		}
-	} else if nextFlag := strings.Index(rest, " -"); nextFlag >= 0 {
+	} else if nextFlag := indexFlagStart(rest); nextFlag >= 0 {
 		dirVal = strings.TrimSpace(rest[:nextFlag])
 	}
 	return sameDir(dirVal, wantDir)
+}
+
+// indexFlagStart locates the next CLI flag (" -foo" / " --foo") without misinterpreting " - " inside a path.
+func indexFlagStart(s string) int {
+	for i := 0; i+2 < len(s); i++ {
+		if (s[i] == ' ' || s[i] == '\t') && s[i+1] == '-' {
+			c := s[i+2]
+			if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' {
+				return i
+			}
+		}
+	}
+	return -1
 }

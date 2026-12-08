@@ -691,8 +691,8 @@ class AirModePairingManager(
                     "ADB identity check failed: ${error::class.java.simpleName}")
                 return@withLock false
             }
-            if (!identityOutput.contains("uid=")) {
-                if (!local) failConnection(generation, AirPairingFailure.ADB_IDENTITY_RESPONSE_MISSING, "ADB shell identity check missing uid")
+            if (!identityOutput.contains("uid=2000")) {
+                if (!local) failConnection(generation, AirPairingFailure.ADB_IDENTITY_RESPONSE_MISSING, "ADB shell identity check missing uid=2000")
                 return@withLock false
             }
             currentCoroutineContext().ensureActive()

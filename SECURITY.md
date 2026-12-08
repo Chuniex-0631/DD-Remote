@@ -21,6 +21,16 @@ Be clear about these guarantees and limits:
   never enables itself on a different network. Local peers can see the anonymous discovery advertisement and
   reach the TLS handshake while enabled. Discovery addresses are untrusted, and both routes require the same
   app authorization. No port forwarding is configured.
+- **Tailcat without signing in / Tailcat 免登录。** A one-time invitation can be scanned or pasted across
+  networks. The owner checks that both screens show the same verification code and approves the controller on
+  Android. The temporary listener only accepts pairing requests and expires after three minutes. After approval,
+  the host allows the controller's public node key and continues to require the app's pairing token and access
+  password. Tailcat uses a direct connection when available. A public relay can see connection metadata while
+  forwarding end-to-end encrypted traffic, including video and input.
+
+  两端可以跨网扫码或粘贴一次性邀请。安卓机主核对两边显示的校验码后，在被控端确认配对。临时入口仅接受配对请求，三分钟后失效。
+  配对通过后，被控端放行该控制端的节点公钥，远程会话仍需要配对令牌和访问密码。Tailcat 优先直连，无法直连时由公共中继转发端到端加密流量。
+  中继可以看到连接元数据，画面与输入内容保持加密。
 - **Explicit owner switch.** Remote control starts off until you turn on the Home switch (showing live session
   duration). Turning it off tears down the server, virtual display, shell engine, and Tailscale tunnel immediately.
 - **Owner-verified first trust & mandatory public-key binding.** Generating a pairing code on the phone requires

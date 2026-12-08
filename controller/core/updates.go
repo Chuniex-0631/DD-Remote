@@ -74,10 +74,12 @@ type updateService struct {
 }
 
 func newUpdateService(dir, version string) *updateService {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = 30 * time.Second
 	u := &updateService{
 		dir: dir, version: version, os: runtime.GOOS, arch: runtime.GOARCH, base: releaseBase,
 		client: &http.Client{
-			Timeout: 5 * time.Minute,
+			Transport: transport,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				host := req.URL.Hostname()
 				if len(via) >= 5 || req.URL.Scheme != "https" || (req.URL.Port() != "" && req.URL.Port() != "443") ||
@@ -90,7 +92,7 @@ func newUpdateService(dir, version string) *updateService {
 	}
 	if data, err := os.ReadFile(filepath.Join(u.dir, "check.json")); err == nil && len(data) <= maxManifestBytes {
 		var cache updateCache
-		if json.Unmarshal(data, &cache) == nil && (cache.Release == nil || cache.Release.valid()) {
+		if json.Unmarshal(data, &cache) == nil && (cache.Release == nil || cache.Release.valid()) && cache.Status != "network" {
 			u.cache = cache
 		}
 	}
@@ -178,25 +180,35 @@ func (u *updateService) get(ctx context.Context, path string) (*http.Response, e
 
 func (u *updateService) check(ctx context.Context, automatic bool) checkResult {
 	u.mu.Lock()
-	defer u.mu.Unlock()
 	if !localVersion.MatchString(u.version) {
+		u.mu.Unlock()
 		return checkResult{Status: "unsupported"}
 	}
-	if age := time.Since(u.cache.Checked); automatic && age >= 0 && age < updateInterval {
-		return u.result(u.cache)
+	if age := time.Since(u.cache.Checked); automatic && age >= 0 && age < updateInterval && u.cache.Status != "network" {
+		res := u.result(u.cache)
+		u.mu.Unlock()
+		return res
 	}
-	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	u.mu.Unlock()
+	fetchCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	cache := u.fetchManifest(ctx)
-	if ctx.Err() != nil && !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+	cache := u.fetchManifest(fetchCtx)
+	if fetchCtx.Err() != nil && !errors.Is(fetchCtx.Err(), context.DeadlineExceeded) {
+		return checkResult{Status: "network"}
+	}
+	if cache.Status == "network" {
+		// Do not cache transient network failures or wipe a previously discovered release offer.
 		return checkResult{Status: "network"}
 	}
 	cache.Checked = time.Now()
+	u.mu.Lock()
 	u.cache = cache
+	res := u.result(cache)
+	u.mu.Unlock()
 	if data, err := json.Marshal(cache); err == nil && os.MkdirAll(u.dir, 0o700) == nil {
 		_ = writeFileAtomic(filepath.Join(u.dir, "check.json"), data, 0o600)
 	}
-	return u.result(cache)
+	return res
 }
 
 func (u *updateService) fetchManifest(ctx context.Context) updateCache {

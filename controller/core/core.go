@@ -113,18 +113,20 @@ func (c *Core) NetworkChanged() {
 
 // hub is what the pages show: the tailnet state, the phones, and events, pushed to every open page.
 type hub struct {
-	mu            sync.Mutex
-	version       string
-	revision      uint64
-	state         map[string]string
-	phones        []phone
-	clients       map[chan []byte]struct{}
-	lan           map[string]lanDevice
-	accountless   map[string]phone
-	startLAN      sync.Once
-	discoverLAN   func()
-	tailnetChecks chan chan []byte
-	tailnetDone   chan struct{}
+	mu             sync.Mutex
+	version        string
+	revision       uint64
+	state          map[string]string
+	phones         []phone
+	clients        map[chan []byte]struct{}
+	lan            map[string]lanDevice
+	accountless    map[string]phone
+	presence       map[string]time.Time
+	presenceChecks chan chan struct{}
+	startLAN       sync.Once
+	discoverLAN    func()
+	tailnetChecks  chan chan []byte
+	tailnetDone    chan struct{}
 }
 
 func newHub(version string) *hub {
@@ -173,8 +175,15 @@ func (h *hub) snapshot() []byte {
 }
 
 func (h *hub) snapshotLocked() []byte {
+	phones := h.phonesLocked()
+	now := time.Now()
+	for i := range phones {
+		p := &phones[i]
+		p.Discoverable = p.Route != "accountless" && p.Online
+		p.Online = now.Before(h.presence[p.IP])
+	}
 	data, _ := json.Marshal(map[string]any{
-		"version": h.version, "revision": h.revision, "state": h.state, "phones": h.phonesLocked(),
+		"version": h.version, "revision": h.revision, "state": h.state, "phones": phones,
 	})
 	return data
 }
@@ -285,7 +294,7 @@ func Start(opts Options) (*Core, error) {
 		return fail(err)
 	}
 
-	hostname := controllerHostname(device.get())
+	hostname := controllerHostname(device.fast())
 	discard := func(string, ...any) {}
 	s := &tsnet.Server{Dir: opts.Dir, Store: store, Hostname: hostname, Logf: discard, UserLogf: discard}
 
@@ -306,6 +315,7 @@ func Start(opts Options) (*Core, error) {
 	shellOrigin := fmt.Sprintf("http://%s", shellHost)
 	tokens := &tokenStore{dir: opts.Dir, box: tokenBox}
 	proxies := &proxySet{dir: opts.Dir, server: s, byIP: map[netip.Addr]*proxy{}, hub: h, shellOrigin: shellOrigin, tokens: tokens, accountless: accountless}
+	h.presenceChecks = make(chan chan struct{})
 	if err := tokens.rekey(proxies.allPins()); err != nil {
 		_ = ln.Close()
 		cancel()
@@ -320,10 +330,14 @@ func Start(opts Options) (*Core, error) {
 		sync.Mutex
 		lc *local.Client
 	}
+	var shellSrv *http.Server
 	var shutdownOnce sync.Once
-	shutdown := func(then func()) {
+	shutdownWith := func(beforeRelease, afterRelease func()) {
 		shutdownOnce.Do(func() {
 			cancel()
+			if shellSrv != nil {
+				_ = shellSrv.Close()
+			}
 			_ = ln.Close()
 			proxies.closeAll()
 			closed := make(chan struct{})
@@ -335,18 +349,36 @@ func Start(opts Options) (*Core, error) {
 			case <-closed:
 			case <-time.After(1500 * time.Millisecond):
 			}
+			if beforeRelease != nil {
+				beforeRelease()
+			}
 			instLock.release()
-			if then != nil {
-				then()
+			if afterRelease != nil {
+				afterRelease()
 			}
 		})
 	}
+	shutdown := func(then func()) {
+		shutdownWith(nil, then)
+	}
 	restart := func(forget bool) {
-		shutdown(func() {
+		shutdownWith(func() {
 			if forget {
-				// Forget this controller's tailnet identity, saved tokens, and pinned keys; the next core signs in anew.
-				os.RemoveAll(opts.Dir)
+				// Clear state files while still holding core.lock so a concurrent start cannot have fresh state removed.
+				if entries, err := os.ReadDir(opts.Dir); err == nil {
+					for _, e := range entries {
+						if e.Name() == instanceLockName {
+							continue
+						}
+						_ = os.RemoveAll(filepath.Join(opts.Dir, e.Name()))
+					}
+				}
 				_ = keys.Delete(keyAccount(opts.Dir))
+			}
+		}, func() {
+			if forget {
+				_ = os.Remove(filepath.Join(opts.Dir, instanceLockName))
+				_ = os.Remove(opts.Dir)
 			}
 			if opts.OnRestart != nil {
 				opts.OnRestart()
@@ -358,7 +390,13 @@ func Start(opts Options) (*Core, error) {
 	if updatesDir == "" {
 		updatesDir = filepath.Join(opts.Dir, "updates")
 	}
-	go serveLoopback(ln, shellHandler(h, key, shellHost, shellOrigin, proxies, opts.Dir, opts.LicensesDir, device.get, lcFn, restart, newUpdateService(updatesDir, opts.Version)))
+	shellSrv = &http.Server{
+		Handler:           shellHandler(h, key, shellHost, shellOrigin, proxies, opts.Dir, opts.LicensesDir, device.get, lcFn, restart, newUpdateService(updatesDir, opts.Version)),
+		ReadHeaderTimeout: 10 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+	}
+	go shellSrv.Serve(ln)
+	go h.watchPresence(ctx, proxies.checkPresence)
 
 	go func() {
 		joinTailnet(ctx, s, h, hostname, proxies, func(lc *local.Client) {
@@ -449,14 +487,6 @@ func randomHex(n int) string {
 
 func allowedHost(host, want string) bool {
 	return want != "" && strings.EqualFold(strings.TrimSpace(host), want)
-}
-
-func serveLoopback(ln net.Listener, handler http.Handler) error {
-	srv := &http.Server{
-		Handler:           handler,
-		ReadHeaderTimeout: 10 * time.Second,
-	}
-	return srv.Serve(ln)
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
@@ -692,6 +722,13 @@ func shellHandler(h *hub, key, shellHost, shellOrigin string, proxies *proxySet,
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
 		snapshot := h.refreshTailnet(ctx)
+		if snapshot != nil && h.presenceChecks != nil {
+			if h.refreshPresence(ctx) {
+				snapshot = h.snapshot()
+			} else {
+				snapshot = nil
+			}
+		}
 		if snapshot == nil {
 			if ctx.Err() == nil {
 				http.Error(w, "device service stopped", http.StatusServiceUnavailable)
@@ -1075,13 +1112,14 @@ func shellHandler(h *hub, key, shellHost, shellOrigin string, proxies *proxySet,
 }
 
 type phone struct {
-	Name        string `json:"name"`
-	IP          string `json:"ip"`
-	Online      bool   `json:"online"`
-	Route       string `json:"route,omitempty"`
-	TailcatPath string `json:"tailcatPath,omitempty"`
-	DisplayName string `json:"displayName,omitempty"`
-	Model       string `json:"model,omitempty"`
+	Name         string `json:"name"`
+	IP           string `json:"ip"`
+	Online       bool   `json:"online"`
+	Discoverable bool   `json:"discoverable,omitempty"`
+	Route        string `json:"route,omitempty"`
+	TailcatPath  string `json:"tailcatPath,omitempty"`
+	DisplayName  string `json:"displayName,omitempty"`
+	Model        string `json:"model,omitempty"`
 }
 
 func tailnetRoute(peer *ipnstate.PeerStatus) string {
@@ -1431,6 +1469,14 @@ func proxyAuthMiddleware(proxyHost, proxyOrigin, shellOrigin, cookieName, cookie
 			http.Error(w, "forbidden origin", http.StatusForbidden)
 			return
 		}
+		if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" {
+			dest := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Dest")))
+			iframeNav := r.Method == http.MethodGet && (r.URL.Path == "/_dd_auth" || r.URL.Path == "/") && (dest == "" || dest == "iframe")
+			if sfs != "same-origin" && !(iframeNav && (sfs == "same-site" || sfs == "none")) {
+				http.Error(w, "forbidden site", http.StatusForbidden)
+				return
+			}
+		}
 		if r.URL.Path == "/_dd_auth" {
 			if r.Method != http.MethodGet {
 				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -1522,7 +1568,8 @@ func rewriteFrameAncestors(csp, shellOrigin string) string {
 	replaced := false
 	for i, part := range parts {
 		trimmed := strings.TrimSpace(part)
-		if strings.HasPrefix(strings.ToLower(trimmed), "frame-ancestors") {
+		lower := strings.ToLower(trimmed)
+		if lower == "frame-ancestors" || strings.HasPrefix(lower, "frame-ancestors ") || strings.HasPrefix(lower, "frame-ancestors\t") {
 			parts[i] = " frame-ancestors " + shellOrigin
 			replaced = true
 		}
@@ -1732,6 +1779,8 @@ func (ps *proxySet) open(ip, name string) (int, string, error) {
 	secret := randomHex(32)
 	cookieName := proxyCookieName(port)
 	rp.ModifyResponse = func(resp *http.Response) error {
+		resp.Header.Del("Set-Cookie")
+		resp.Header.Del("Clear-Site-Data")
 		resp.Header.Set("X-Content-Type-Options", "nosniff")
 		resp.Header.Set("Referrer-Policy", "no-referrer")
 		resp.Header.Set("Permissions-Policy", "clipboard-read=(), clipboard-write=(), camera=(), microphone=(), geolocation=()")
@@ -1739,7 +1788,8 @@ func (ps *proxySet) open(ip, name string) (int, string, error) {
 			if csp := resp.Header.Get("Content-Security-Policy"); csp != "" {
 				resp.Header.Set("Content-Security-Policy", rewriteFrameAncestors(csp, ps.shellOrigin))
 			} else {
-				resp.Header.Set("Content-Security-Policy", "frame-ancestors "+ps.shellOrigin)
+				resp.Header.Set("Content-Security-Policy",
+					"default-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors "+ps.shellOrigin)
 			}
 		}
 		return nil

@@ -47,6 +47,13 @@ internal class QualityController(private val now: () -> Long) {
         return true
     }
 
+    @Synchronized fun reset() {
+        level = 0
+        cap = 60
+        lastChange = Long.MIN_VALUE / 2
+        lastCongestion = Long.MIN_VALUE / 2
+    }
+
     private fun floorLevel() = LEVELS.indexOfFirst { it.fps <= cap }.coerceAtLeast(0)
 
     companion object {

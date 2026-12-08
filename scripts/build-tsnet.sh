@@ -9,7 +9,11 @@ set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/.." && pwd)
 ndk=${ANDROID_NDK_HOME:-${ANDROID_HOME:-$HOME/Library/Android/sdk}/ndk/28.2.13676358}
-host=$(ls "$ndk/toolchains/llvm/prebuilt")
+case "$(uname -s)" in
+  Darwin) host=darwin-x86_64 ;;
+  Linux) host=linux-x86_64 ;;
+  *) echo "unsupported build host: $(uname -s)" >&2; exit 2 ;;
+esac
 bin="$ndk/toolchains/llvm/prebuilt/$host/bin"
 build() { # abi goarch cc
   mkdir -p "$root/host/android/app/src/main/jniLibs/$1"

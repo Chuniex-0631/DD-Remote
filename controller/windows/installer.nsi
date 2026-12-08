@@ -4,7 +4,7 @@
 Unicode true
 ManifestSupportedOS all
 RequestExecutionLevel user
-SetCompressor zlib
+SetCompressor /SOLID lzma
 
 !include MUI2.nsh
 !include FileFunc.nsh

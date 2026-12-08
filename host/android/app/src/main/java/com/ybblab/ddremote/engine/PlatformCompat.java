@@ -9,6 +9,7 @@ import android.os.Build;
 /** Framework virtual display flags and capability checks across Android 13+. */
 final class PlatformCompat {
     private static final int OWN_CONTENT_ONLY = 1 << 3;
+    private static final int SUPPORTS_TOUCH = 1 << 6;
     private static final int DESTROY_CONTENT_ON_REMOVAL = 1 << 8;
     private static final int TRUSTED = 1 << 10;
     private static final int OWN_DISPLAY_GROUP = 1 << 11;
@@ -26,7 +27,7 @@ final class PlatformCompat {
 
     static int virtualDisplayFlags(int sdk, boolean remoteIme) {
         // OWN_CONTENT_ONLY blocks physical-screen mirroring; DESTROY_CONTENT_ON_REMOVAL keeps tasks from moving to display 0.
-        int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC | OWN_CONTENT_ONLY | DESTROY_CONTENT_ON_REMOVAL;
+        int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC | OWN_CONTENT_ONLY | SUPPORTS_TOUCH | DESTROY_CONTENT_ON_REMOVAL;
         if (sdk >= Build.VERSION_CODES.TIRAMISU) {
             flags |= TRUSTED | OWN_DISPLAY_GROUP | ALWAYS_UNLOCKED;
         }

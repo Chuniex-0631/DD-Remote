@@ -19,8 +19,14 @@ Run these commands from the repository root. The Go modules specify the toolchai
 
 The Android builds use the Gradle Wrapper. Set `ANDROID_HOME` or point the project's local `local.properties` at the installed SDK. Android APKs are under the corresponding module's `app/build/outputs/apk/`. Other local controller builds are under `build/`.
 
+New Android Host and Controller APKs include `arm64-v8a` and `x86_64`. Android systems that only run 32-bit apps cannot install or upgrade to these APKs.
+
 ```sh
 (cd controller/core && go vet ./...)
 ```
 
 GitHub Actions packages official distributions from the public release tag with `scripts/dist.sh`. Get the packages and checksums from [GitHub Releases](https://github.com/ybblab/DD-Remote/releases). The iOS IPA requires [self-signing](ios-install.md).
+
+### Updating the desktop controller manually
+
+The self-signed macOS `0.2.0` app requires a manual update. If the macOS or Windows controller cannot verify an update's publisher in the app, download the installer for your platform from [GitHub Releases](https://github.com/ybblab/DD-Remote/releases) and check it against `SHA256SUMS` from the same release. Quit DD-Remote. On macOS, open the DMG and drag the app into Applications to replace the old copy. On Windows, run the downloaded installer to upgrade in place.

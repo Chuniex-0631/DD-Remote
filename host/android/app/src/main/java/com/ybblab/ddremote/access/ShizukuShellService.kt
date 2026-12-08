@@ -45,12 +45,17 @@ class ShizukuShellService : IShizukuShellService.Stub() {
         if (Process.myUid() != SHELL_UID && Process.myUid() != ROOT_UID) return "[SHIZUKU_IDENTITY] uid=${Process.myUid()}"
         return try {
             val process = ProcessBuilder("sh", "-c", command).redirectErrorStream(true).start()
+            runCatching { process.outputStream.close() }
             val reader = process.inputStream.bufferedReader()
             val text = StringBuilder()
-            val pump = Thread { runCatching { reader.forEachLine { if (text.length < MAX_OUTPUT_CHARS) text.appendLine(it) } } }
+            val pump = Thread {
+                runCatching { reader.use { r -> r.forEachLine { if (text.length < MAX_OUTPUT_CHARS) text.appendLine(it) } } }
+            }.apply { isDaemon = true }
             pump.start()
             if (!process.waitFor(timeoutMs.coerceIn(1, MAX_TIMEOUT_MS), TimeUnit.MILLISECONDS)) {
                 process.destroyForcibly()
+                runCatching { reader.close() }
+                pump.join(500)
                 "[SHIZUKU_TIMEOUT]"
             } else {
                 pump.join(2_000)

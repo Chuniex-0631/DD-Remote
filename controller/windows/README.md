@@ -10,6 +10,9 @@ GitHub Actions runs `scripts/dist.sh windows` with NSIS (`makensis`) to create t
 uninstaller in Windows Settings. Run the installer from Downloads and close DD-Remote before upgrading or uninstalling.
 The installer stages the new files, then replaces the app directory together. Uninstalling keeps the app's data.
 
-- State: `%LOCALAPPDATA%\DDRemote\tailnet` (sealed with a key protected by DPAPI); web view data in `…\webview`.
+- The default data folder is `%LOCALAPPDATA%\DDRemote`. It contains `tailnet` (network state sealed with a
+  DPAPI-protected key), `tailnet\updates` (downloads), `webview` (browser data), and `window.json` (preferences).
+  If the default folder is inaccessible, close DD-Remote and set `DDREMOTE_DATA_DIR` to a writable absolute
+  local folder before launching it. An empty folder starts with fresh settings and pairings.
 - Owner check for the page's lock: Windows Hello.
 - Keep on top: Ctrl+Shift+P or the window menu (Alt+Space). F11 toggles full screen.

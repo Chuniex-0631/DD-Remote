@@ -21,7 +21,8 @@ import java.util.concurrent.atomic.AtomicInteger
  * Every notification carries a group of its own, so Android does not fold a run of them into one bundle.
  */
 object SecurityAlerts {
-    private val nextId = AtomicInteger(7310)
+    private val nextId = AtomicInteger(0)
+    private fun nextAlertId(): Int = 20_000 + Math.floorMod(nextId.incrementAndGet(), 10_000)
     @Volatile private var lastAuthAlertAt = 0L
     @Volatile private var lastKeyMismatchAlertAt = 0L
     @Volatile private var lastLeakAlertAt = 0L
@@ -64,7 +65,7 @@ object SecurityAlerts {
     }
 
     private fun postSecurity(context: Context, title: String, text: String) {
-        val id = nextId.incrementAndGet()
+        val id = nextAlertId()
         post(context, id) {
             standalone(context, NotificationGate.CHANNEL_SECURITY, id, title, text)
                 .setCategory(NotificationCompat.CATEGORY_ERROR)
@@ -158,7 +159,7 @@ object SecurityAlerts {
         devices: List<String>,
         reuseId: Int? = null,
     ): Int {
-        val id = reuseId ?: nextId.incrementAndGet()
+        val id = reuseId ?: nextAlertId()
         val what = sensitiveKindName(context, kind)
         val title = context.getString(R.string.privacy_use_title, appLabel, what)
         val text = if (devices.isEmpty()) context.getString(R.string.privacy_use_text)
@@ -213,6 +214,7 @@ object SecurityAlerts {
         val id = sessionNotifId(sessionId)
         val name = deviceName.ifBlank { context.getString(R.string.ui_unknown_device) }
         val routeLabel = when (route) {
+            RemoteHttpServer.Route.LAN -> context.getString(R.string.ui_route_lan)
             RemoteHttpServer.Route.DIRECT -> context.getString(R.string.ui_route_p2p)
             else -> context.getString(R.string.ui_route_tailnet)
         }
@@ -235,7 +237,7 @@ object SecurityAlerts {
 
     fun controllerDisconnected(context: Context, sessionId: String, deviceName: String, durationMs: Long, apps: List<String>) {
         manager(context)?.let { runCatching { it.cancel(sessionNotifId(sessionId)) } }
-        val id = nextId.incrementAndGet()
+        val id = nextAlertId()
         val name = deviceName.ifBlank { context.getString(R.string.ui_unknown_device) }
         val duration = formatBriefDuration(context, durationMs)
         val text = if (apps.isNotEmpty()) {

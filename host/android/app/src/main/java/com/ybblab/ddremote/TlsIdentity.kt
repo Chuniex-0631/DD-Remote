@@ -59,12 +59,13 @@ object TlsIdentity {
             .joinToString(":") { "%02X".format(it) }
     }
 
+    private var cachedIdentity: Triple<PrivateKey, X509Certificate, String>? = null
+
     /** Lowercase hex SHA-256 of the SubjectPublicKeyInfo DER, matching what desktop controllers pin. */
     @Synchronized
     fun publicKeySha256(appContext: Context? = null): String {
-        val (_, cert) = ensureIdentity(appContext)
-        return MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded)
-            .joinToString("") { "%02x".format(it) }
+        val (_, _, sha256) = ensureCached(appContext)
+        return sha256
     }
 
     /** Short 48-bit visual verification code (XXXX-XXXX-XXXX) derived from the public key SHA-256. */
@@ -74,9 +75,24 @@ object TlsIdentity {
     }
 
     @Synchronized
-    fun certificateDer(appContext: Context? = null): ByteArray = ensureIdentity(appContext).second.encoded
+    fun certificateDer(appContext: Context? = null): ByteArray = ensureCached(appContext).second.encoded
+
+    private fun ensureCached(appContext: Context?): Triple<PrivateKey, X509Certificate, String> {
+        cachedIdentity?.let { existing ->
+            if (runCatching { existing.second.checkValidity() }.isSuccess) return existing
+        }
+        val (key, cert) = loadOrCreateIdentity(appContext)
+        val sha256 = MessageDigest.getInstance("SHA-256").digest(cert.publicKey.encoded)
+            .joinToString("") { "%02x".format(it) }
+        return Triple(key, cert, sha256).also { cachedIdentity = it }
+    }
 
     private fun ensureIdentity(appContext: Context?): Pair<PrivateKey, X509Certificate> {
+        val (key, cert, _) = ensureCached(appContext)
+        return key to cert
+    }
+
+    private fun loadOrCreateIdentity(appContext: Context?): Pair<PrivateKey, X509Certificate> {
         val ks = store()
         if (!ks.containsAlias(ALIAS)) {
             val from = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }.time
@@ -85,7 +101,7 @@ object TlsIdentity {
                 .setAlgorithmParameterSpec(java.security.spec.ECGenParameterSpec("secp256r1"))
                 .setDigests(KeyProperties.DIGEST_NONE, KeyProperties.DIGEST_SHA256, KeyProperties.DIGEST_SHA384, KeyProperties.DIGEST_SHA512)
                 .setCertificateSubject(javax.security.auth.x500.X500Principal("CN=DD-Remote"))
-                .setCertificateSerialNumber(BigInteger.valueOf(System.currentTimeMillis()))
+                .setCertificateSerialNumber(BigInteger(127, java.security.SecureRandom()).max(BigInteger.ONE))
                 .setCertificateNotBefore(from).setCertificateNotAfter(until).build()
             KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").apply {
                 initialize(spec)
@@ -115,7 +131,7 @@ object TlsIdentity {
 
         val from = Calendar.getInstance().apply { add(Calendar.DAY_OF_YEAR, -1) }.time
         val until = Calendar.getInstance().apply { add(Calendar.YEAR, 3) }.time
-        val serial = BigInteger.valueOf(System.currentTimeMillis().coerceAtLeast(1L))
+        val serial = BigInteger(127, java.security.SecureRandom()).max(BigInteger.ONE)
         val signed = X509SelfSignedBuilder.build(
             commonName = "DD-Remote",
             publicKey = entry.certificate.publicKey,

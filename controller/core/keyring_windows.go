@@ -5,6 +5,7 @@ package core
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"unsafe"
@@ -28,7 +29,13 @@ func loadKey(dir, account string) ([]byte, error) {
 		return nil, err
 	}
 	key, err := dpapi(data, false)
-	if err != nil || len(key) != 32 {
+	if err != nil {
+		if hasSealedState(dir) {
+			return nil, fmt.Errorf("DPAPI: %w", err)
+		}
+		return nil, errNoKey
+	}
+	if len(key) != 32 {
 		return nil, errNoKey
 	}
 	return key, nil

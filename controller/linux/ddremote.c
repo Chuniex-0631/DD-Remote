@@ -44,8 +44,10 @@ static struct {
   // The core
   GPid pid;
   int core_in;
-  GIOChannel *core_out;
-  guint out_watch, child_watch;
+  GIOChannel *core_out, *core_err;
+  guint out_watch, err_watch, child_watch, restart_timer;
+  gboolean received_shell;
+  char *startup_error;
   // The phone's shape
   double aspect, bar;
 } A;
@@ -120,6 +122,7 @@ static void show_text(const char *message) {
 // and exits when its stdin closes.
 
 static void start_core(void);
+static gboolean loopback_port(const char *uri, int *port);
 
 static char *json_string(JSCValue *obj, const char *key) {
   if (!obj || !jsc_value_is_object(obj)) return NULL;
@@ -142,16 +145,22 @@ static void core_event(const char *line) {
   char *type = json_string(ev, "type");
   if (g_strcmp0(type, "shell") == 0) {
     char *url = json_string(ev, "url");
-    if (url && g_str_has_prefix(url, "http://127.0.0.1:")) {
+    int port = 0;
+    if (url && loopback_port(url, &port)) {
       g_free(A.shell_url);
       A.shell_url = url;
-      A.shell_port = atoi(url + strlen("http://127.0.0.1:"));
+      A.shell_port = port;
+      A.received_shell = TRUE;
       url = NULL;
       show_shell();
     }
     g_free(url);
   } else if (g_strcmp0(type, "error") == 0) {
     char *message = json_string(ev, "message");
+    if (message && *message) {
+      g_free(A.startup_error);
+      A.startup_error = g_strdup(message);
+    }
     show_text(message);
     g_free(message);
   }
@@ -180,28 +189,63 @@ static gboolean core_output(GIOChannel *ch, GIOCondition cond, gpointer data) {
   return G_SOURCE_REMOVE;
 }
 
+static gboolean core_stderr(GIOChannel *ch, GIOCondition cond, gpointer data) {
+  (void)data;
+  if (cond & G_IO_IN) {
+    char *line = NULL;
+    gsize len = 0;
+    GIOStatus st;
+    while ((st = g_io_channel_read_line(ch, &line, &len, NULL, NULL)) == G_IO_STATUS_NORMAL) {
+      g_strstrip(line);
+      if (*line && !A.startup_error) A.startup_error = g_strdup(line);
+      g_free(line);
+      line = NULL;
+    }
+    g_free(line);
+    if (st == G_IO_STATUS_EOF || st == G_IO_STATUS_ERROR) { A.err_watch = 0; return G_SOURCE_REMOVE; }
+    return G_SOURCE_CONTINUE;
+  }
+  A.err_watch = 0;
+  return G_SOURCE_REMOVE;
+}
+
 static gboolean restart_core(gpointer data) {
   (void)data;
+  A.restart_timer = 0;
   if (!A.quitting) start_core();
   return G_SOURCE_REMOVE;
 }
 
 static void core_exited(GPid pid, gint status, gpointer data) {
-  (void)status; (void)data;
+  (void)data;
   g_spawn_close_pid(pid);
   A.child_watch = 0;
   A.pid = 0;
-  // Signing out or restarting ends the core; start it again cleanly.
-  if (!A.quitting) g_timeout_add(500, restart_core, NULL);
+  if (A.quitting) return;
+  if (!A.received_shell) {
+    if (!A.showing_message) {
+      char *msg = A.startup_error
+        ? g_strdup_printf("%s\n\n%s", A.s->start_core_failed, A.startup_error)
+        : g_strdup_printf("%s (exit %d)", A.s->start_core_failed, WIFEXITED(status) ? WEXITSTATUS(status) : status);
+      show_text(msg);
+      g_free(msg);
+    }
+    return;
+  }
+  // Signing out or restarting ends a running core; start it again cleanly.
+  A.restart_timer = g_timeout_add(500, restart_core, NULL);
 }
 
 static void stop_core(void) {
+  if (A.restart_timer) { g_source_remove(A.restart_timer); A.restart_timer = 0; }
   if (A.child_watch) { g_source_remove(A.child_watch); A.child_watch = 0; }
   if (A.out_watch) { g_source_remove(A.out_watch); A.out_watch = 0; }
+  if (A.err_watch) { g_source_remove(A.err_watch); A.err_watch = 0; }
   if (A.core_out) { g_io_channel_unref(A.core_out); A.core_out = NULL; }
+  if (A.core_err) { g_io_channel_unref(A.core_err); A.core_err = NULL; }
   if (A.core_in >= 0) { close(A.core_in); A.core_in = -1; } // the core exits when its stdin closes
   if (A.pid > 0) {
-    for (int i = 0; i < 80 && waitpid(A.pid, NULL, WNOHANG) == 0; i++) g_usleep(25000);
+    for (int i = 0; i < 40 && waitpid(A.pid, NULL, WNOHANG) == 0; i++) g_usleep(25000);
     if (waitpid(A.pid, NULL, WNOHANG) == 0) { kill(A.pid, SIGKILL); waitpid(A.pid, NULL, 0); }
     g_spawn_close_pid(A.pid);
     A.pid = 0;
@@ -216,6 +260,10 @@ static void core_child_setup(gpointer data) {
 
 static void start_core(void) {
   stop_core();
+  A.received_shell = FALSE;
+  A.shell_port = 0;
+  A.tunnel_port = 0;
+  g_clear_pointer(&A.startup_error, g_free);
   char *exe = g_build_filename(A.exe_dir, "ddremote-core", NULL);
   if (!g_file_test(exe, G_FILE_TEST_IS_EXECUTABLE)) {
     show_text(A.s->missing_core);
@@ -225,17 +273,23 @@ static void start_core(void) {
   g_mkdir_with_parents(A.state_dir, 0700);
   char *licenses = g_build_filename(A.exe_dir, "licenses", NULL);
   char *argv[] = {exe, "-dir", A.state_dir, "-version", DD_VERSION, "-licenses-dir", licenses, NULL};
-  int out_fd = -1;
+  int out_fd = -1, err_fd = -1;
   GError *err = NULL;
-  if (!g_spawn_async_with_pipes(NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_STDERR_TO_DEV_NULL,
-                                core_child_setup, NULL, &A.pid, &A.core_in, &out_fd, NULL, &err)) {
+  if (!g_spawn_async_with_pipes(NULL, argv, NULL, G_SPAWN_DO_NOT_REAP_CHILD,
+                                core_child_setup, NULL, &A.pid, &A.core_in, &out_fd, &err_fd, &err)) {
     show_text(A.s->start_core_failed);
     g_clear_error(&err);
   } else {
     A.core_out = g_io_channel_unix_new(out_fd);
+    g_io_channel_set_encoding(A.core_out, NULL, NULL);
     g_io_channel_set_close_on_unref(A.core_out, TRUE);
     g_io_channel_set_flags(A.core_out, G_IO_FLAG_NONBLOCK, NULL);
     A.out_watch = g_io_add_watch(A.core_out, G_IO_IN | G_IO_HUP | G_IO_ERR, core_output, NULL);
+    A.core_err = g_io_channel_unix_new(err_fd);
+    g_io_channel_set_encoding(A.core_err, NULL, NULL);
+    g_io_channel_set_close_on_unref(A.core_err, TRUE);
+    g_io_channel_set_flags(A.core_err, G_IO_FLAG_NONBLOCK, NULL);
+    A.err_watch = g_io_add_watch(A.core_err, G_IO_IN | G_IO_HUP | G_IO_ERR, core_stderr, NULL);
     A.child_watch = g_child_watch_add(A.pid, core_exited, NULL);
   }
   g_free(licenses);
@@ -273,7 +327,8 @@ static gboolean camera_permission(WebKitWebView *web, WebKitPermissionRequest *r
   (void)data;
   if (!WEBKIT_IS_USER_MEDIA_PERMISSION_REQUEST(request)) return FALSE;
   WebKitUserMediaPermissionRequest *media = WEBKIT_USER_MEDIA_PERMISSION_REQUEST(request);
-  if (is_shell(webkit_web_view_get_uri(web)) &&
+  // Deny webcam access whenever a phone tunnel iframe is active so an embedded phone page cannot use the camera.
+  if (A.tunnel_port == 0 && is_shell(webkit_web_view_get_uri(web)) &&
       webkit_user_media_permission_is_for_video_device(media) &&
       !webkit_user_media_permission_is_for_audio_device(media))
     webkit_permission_request_allow(request);
@@ -288,31 +343,52 @@ static gboolean decide_policy(WebKitWebView *web, WebKitPolicyDecision *decision
     webkit_policy_decision_ignore(decision);
     return TRUE;
   }
+  if (type == WEBKIT_POLICY_DECISION_TYPE_RESPONSE) {
+    if (!webkit_response_policy_decision_is_mime_type_supported(WEBKIT_RESPONSE_POLICY_DECISION(decision))) {
+      webkit_policy_decision_ignore(decision);
+      return TRUE;
+    }
+    return FALSE;
+  }
   if (type != WEBKIT_POLICY_DECISION_TYPE_NAVIGATION_ACTION) return FALSE;
   WebKitNavigationAction *action = webkit_navigation_policy_decision_get_navigation_action(WEBKIT_NAVIGATION_POLICY_DECISION(decision));
   const char *uri = webkit_uri_request_get_uri(webkit_navigation_action_get_request(action));
-  if (allowed_uri(uri) || (A.showing_message && g_str_has_prefix(uri, "data:"))) webkit_policy_decision_use(decision);
+  if (allowed_uri(uri)) webkit_policy_decision_use(decision);
   else webkit_policy_decision_ignore(decision);
   return TRUE;
 }
 
 static gboolean load_failed(WebKitWebView *web, WebKitLoadEvent ev, char *uri, GError *error, gpointer data) {
-  (void)web; (void)ev; (void)error; (void)data;
+  (void)web; (void)ev; (void)data;
+  if (error && (g_error_matches(error, WEBKIT_NETWORK_ERROR, WEBKIT_NETWORK_ERROR_CANCELLED) ||
+                g_error_matches(error, WEBKIT_POLICY_ERROR, WEBKIT_POLICY_ERROR_FRAME_LOAD_INTERRUPTED_BY_POLICY_CHANGE)))
+    return FALSE;
   // A phone that went away: back to the list, which says why.
   if (!A.showing_message && !is_shell(uri) && g_strcmp0(uri, "about:blank") != 0) show_shell();
   return FALSE;
+}
+
+static void web_process_terminated(WebKitWebView *web, WebKitWebProcessTerminationReason reason, gpointer data) {
+  (void)web; (void)reason; (void)data;
+  if (!A.quitting && !A.showing_message) show_shell();
 }
 
 static gboolean allowed_external(const char *uri) {
   if (!uri || !g_str_has_prefix(uri, "https://")) return FALSE;
   GUri *u = g_uri_parse(uri, G_URI_FLAGS_NONE, NULL);
   if (!u) return FALSE;
+  if (g_uri_get_userinfo(u) != NULL) { g_uri_unref(u); return FALSE; }
+  int port = g_uri_get_port(u);
+  if (port != -1 && port != 443) { g_uri_unref(u); return FALSE; }
   char *host = g_ascii_strdown(g_uri_get_host(u) ? g_uri_get_host(u) : "", -1);
   const char *path = g_uri_get_path(u);
+  char *lower_uri = g_ascii_strdown(uri, -1);
+  gboolean has_traversal = strstr(lower_uri, "/..") != NULL || strstr(lower_uri, "%2e") != NULL;
   gboolean ok = g_strcmp0(host, "dd-remote.ybblab.com") == 0 ||
-                (g_strcmp0(host, "github.com") == 0 &&
+                (g_strcmp0(host, "github.com") == 0 && !has_traversal &&
                  (g_strcmp0(path, "/ybblab/DD-Remote") == 0 || g_str_has_prefix(path, "/ybblab/DD-Remote/"))) ||
                 g_strcmp0(host, "login.tailscale.com") == 0 || g_str_has_suffix(host, ".tailscale.com");
+  g_free(lower_uri);
   g_free(host);
   g_uri_unref(u);
   return ok;
@@ -321,8 +397,9 @@ static gboolean allowed_external(const char *uri) {
 // ---- the phone's shape: the picture's aspect ratio, with the page's bar under it as a fixed base height
 
 static void fit_window(double width, double height, double bar) {
-  if (!(width > 0) || !(height > 0)) return;
+  if (!isfinite(width) || !isfinite(height) || !isfinite(bar) || !(width > 0) || !(height > 0) || bar < 0 || bar > 1024) return;
   double aspect = width / height;
+  if (!isfinite(aspect) || aspect <= 0.1 || aspect > 10.0) return;
   gboolean turned = A.aspect == 0 || (A.aspect > 1) != (aspect > 1);
   gboolean same_aspect = A.aspect != 0 && fabs(A.aspect - aspect) < 0.001;
   if (same_aspect && bar == A.bar) return;
@@ -336,17 +413,18 @@ static void fit_window(double width, double height, double bar) {
   g.min_width = (int)fmax(180 * aspect, 238);
   g.min_height = (int)(g.min_width / aspect + bar);
   gtk_window_set_geometry_hints(A.window, NULL, &g, GDK_HINT_ASPECT | GDK_HINT_BASE_SIZE | GDK_HINT_MIN_SIZE);
-  if ((gdk_window_get_state(gtk_widget_get_window(GTK_WIDGET(A.window))) &
-       (GDK_WINDOW_STATE_FULLSCREEN | GDK_WINDOW_STATE_MAXIMIZED)) != 0)
+  GdkWindow *gw = gtk_widget_get_window(GTK_WIDGET(A.window));
+  if (!gw || (gdk_window_get_state(gw) & (GDK_WINDOW_STATE_FULLSCREEN | GDK_WINDOW_STATE_MAXIMIZED)) != 0)
     return;
   GdkRectangle area = {0, 0, 1280, 800};
-  GdkMonitor *monitor = gdk_display_get_monitor_at_window(gdk_display_get_default(), gtk_widget_get_window(GTK_WIDGET(A.window)));
+  GdkMonitor *monitor = gdk_display_get_monitor_at_window(gdk_display_get_default(), gw);
   if (monitor) gdk_monitor_get_workarea(monitor, &area);
   int w, h;
   gtk_window_get_size(A.window, &w, &h);
-  double max = fmin(area.height - 40 - bar, area.width / aspect);
-  double preferred = same_aspect ? w / aspect : h - previous_bar;
-  double picture = turned ? max * 0.94 : fmin(preferred, max);
+  double min_pic = fmax(180.0, g.min_width / aspect);
+  double max = fmax(min_pic, fmin(area.height - 40 - bar, area.width / aspect));
+  double preferred = fmax(min_pic, same_aspect ? w / aspect : h - previous_bar);
+  double picture = turned ? fmax(min_pic, max * 0.94) : fmin(preferred, max);
   gtk_window_resize(A.window, (int)(picture * aspect), (int)(picture + bar));
 }
 
@@ -358,6 +436,8 @@ static void release_shape(void) {
   g.min_width = 300;
   g.min_height = 380;
   gtk_window_set_geometry_hints(A.window, NULL, &g, GDK_HINT_MIN_SIZE);
+  GdkWindow *gw = gtk_widget_get_window(GTK_WIDGET(A.window));
+  if (gw && (gdk_window_get_state(gw) & (GDK_WINDOW_STATE_FULLSCREEN | GDK_WINDOW_STATE_MAXIMIZED)) != 0) return;
   gtk_window_resize(A.window, PLAIN_W, PLAIN_H);
 }
 
@@ -453,7 +533,9 @@ static void act_reload(GSimpleAction *a, GVariant *p, gpointer d) {
 
 static void act_fullscreen(GSimpleAction *a, GVariant *p, gpointer d) {
   (void)a; (void)p; (void)d;
-  GdkWindowState st = gdk_window_get_state(gtk_widget_get_window(GTK_WIDGET(A.window)));
+  GdkWindow *gw = gtk_widget_get_window(GTK_WIDGET(A.window));
+  if (!gw) return;
+  GdkWindowState st = gdk_window_get_state(gw);
   if (st & GDK_WINDOW_STATE_FULLSCREEN) gtk_window_unfullscreen(A.window);
   else gtk_window_fullscreen(A.window);
 }
@@ -506,10 +588,13 @@ static void activate(GtkApplication *app, gpointer data) {
   g_signal_connect(A.web, "decide-policy", G_CALLBACK(decide_policy), NULL);
   g_signal_connect(A.web, "permission-request", G_CALLBACK(camera_permission), NULL);
   g_signal_connect(A.web, "load-failed", G_CALLBACK(load_failed), NULL);
+  g_signal_connect(A.web, "web-process-terminated", G_CALLBACK(web_process_terminated), NULL);
   g_signal_connect(A.web, "context-menu", G_CALLBACK(context_menu), NULL);
   gtk_container_add(GTK_CONTAINER(A.window), GTK_WIDGET(A.web));
   g_free(data_dir);
   g_free(cache_dir);
+  g_object_unref(context);
+  g_object_unref(content);
   g_object_unref(store);
 
   use_light_appearance();

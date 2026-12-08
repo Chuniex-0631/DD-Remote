@@ -208,7 +208,7 @@ func (p *tailcatPairing) update(id, status string, phone *phone) {
 func (ps *proxySet) saveTailcatPairing(pin string, identity key.NodePrivate, reply tailcatPairingReply) (phone, error) {
 	address := tailcat.Addr(reply.Connection)
 	info, err := tailcat.ParseAddr(address)
-	if err != nil || info.PresharedKey.IsZero() || len(info.Region) == 0 || len(reply.Token) < 32 || len(reply.Token) > 128 {
+	if err != nil || info.ServerPublic.IsZero() || info.ServerDiscoPublic.IsZero() || info.PresharedKey.IsZero() || len(info.Region) == 0 || len(reply.Token) < 32 || len(reply.Token) > 128 {
 		return phone{}, errors.New("invalid pairing receipt")
 	}
 	p := phone{

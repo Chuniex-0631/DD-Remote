@@ -44,11 +44,13 @@ class AccessLock(
         data object Removed : Unlock
     }
 
-    private class Grant(val deviceId: String, var lastUsedMs: Long)
+    private class Grant(val deviceId: String, @Volatile var lastUsedMs: Long)
     private class Failures(val count: Int, val untilMs: Long)
 
     private var state: JSONObject = runCatching { JSONObject(read()) }.getOrDefault(JSONObject())
-    private val grants = HashMap<String, Grant>()
+    // Keep grant lookups lock-free so 600k PBKDF2 in unlock() never stalls hot media/input threads.
+    private val grants = java.util.concurrent.ConcurrentHashMap<String, Grant>()
+    private val unlockLock = Any()
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
     private val _isSet = MutableStateFlow(state.has(MAC))
 
@@ -84,53 +86,61 @@ class AccessLock(
     }
 
     /** One try. Runs one at a time, so the slow hash also limits how fast anyone can guess. */
-    @Synchronized
-    fun unlock(deviceId: String, password: String): Unlock {
-        if (!state.has(MAC)) return Unlock.Unavailable
-        val before = failures(deviceId)
+    fun unlock(deviceId: String, password: String): Unlock = synchronized(unlockLock) {
+        val currentState = synchronized(this) { state }
+        if (!currentState.has(MAC)) return Unlock.Unavailable
+        val before = synchronized(this) { failures(deviceId) }
         if (before.count >= MAX_FAILURES) return Unlock.Removed
         waitMs(before).takeIf { it > 0 }?.let { return Unlock.Wait(MAX_FAILURES - before.count, it) }
-        if (password.codePointCount(0, password.length) <= MAX_LENGTH && matches(password)) {
-            if (state.getInt(ITER) < iterations) {
-                val next = verifier(password, JSONObject(state.toString()))
-                next.optJSONObject(FAILS)?.remove(deviceId)
-                save(next)
-            } else setFailures(deviceId, null)
-            val grant = encode(ByteArray(32).also(random::nextBytes))
-            grants[hash(grant)] = Grant(deviceId, elapsed())
-            return Unlock.Granted(grant)
+        val ok = password.codePointCount(0, password.length) <= MAX_LENGTH && matches(currentState, password)
+        synchronized(this) {
+            if (!state.has(MAC)) return Unlock.Unavailable
+            if (ok) {
+                if (state.getInt(ITER) < iterations) {
+                    val next = verifier(password, JSONObject(state.toString()))
+                    next.optJSONObject(FAILS)?.remove(deviceId)
+                    save(next)
+                } else setFailures(deviceId, null)
+                val now = elapsed()
+                // Sweep expired grants and cap active grants per device so memory stays bounded.
+                grants.entries.removeIf { now - it.value.lastUsedMs > GRANT_IDLE_MS }
+                val forDevice = grants.entries.filter { it.value.deviceId == deviceId }.sortedBy { it.value.lastUsedMs }
+                if (forDevice.size >= MAX_GRANTS_PER_DEVICE) {
+                    forDevice.take(forDevice.size - MAX_GRANTS_PER_DEVICE + 1).forEach { grants.remove(it.key) }
+                }
+                val grant = encode(ByteArray(32).also(random::nextBytes))
+                grants[hash(grant)] = Grant(deviceId, now)
+                return Unlock.Granted(grant)
+            }
+            val count = before.count + 1
+            if (count >= MAX_FAILURES) {
+                setFailures(deviceId, Failures(count, 0))
+                grants.values.removeIf { it.deviceId == deviceId }
+                return Unlock.Removed
+            }
+            val after = Failures(count, wallClock() + delayAfter(count))
+            setFailures(deviceId, after)
+            return Unlock.Wrong(MAX_FAILURES - count, waitMs(after))
         }
-        val count = before.count + 1
-        if (count >= MAX_FAILURES) {
-            setFailures(deviceId, Failures(count, 0))
-            grants.values.removeAll { it.deviceId == deviceId }
-            return Unlock.Removed
-        }
-        val after = Failures(count, wallClock() + delayAfter(count))
-        setFailures(deviceId, after)
-        return Unlock.Wrong(MAX_FAILURES - count, waitMs(after))
     }
 
     /** Checks whether [grant] is active for [deviceId] and refreshes its idle timer. */
-    @Synchronized
     fun allows(deviceId: String, grant: String?): Boolean = check(deviceId, grant, refresh = true)
 
     /** Checks whether [grant] is still active for [deviceId] WITHOUT refreshing the idle timer (for background polls/pings). */
-    @Synchronized
     fun isActive(deviceId: String, grant: String?): Boolean = check(deviceId, grant, refresh = false)
 
     /** Keeps an active, non-expired grant fresh on real user activity; never revives an expired grant. */
-    @Synchronized
     fun touch(deviceId: String, grant: String?): Boolean = check(deviceId, grant, refresh = true)
 
     private fun check(deviceId: String, grant: String?, refresh: Boolean): Boolean {
-        if (!state.has(MAC)) return false
+        if (!_isSet.value) return false
         if (grant.isNullOrEmpty() || grant.length > 64) return false
         val key = hash(grant)
         val entry = grants[key] ?: return false
         val now = elapsed()
         if (entry.deviceId != deviceId || now - entry.lastUsedMs > GRANT_IDLE_MS) {
-            if (now - entry.lastUsedMs > GRANT_IDLE_MS) grants.remove(key)
+            if (now - entry.lastUsedMs > GRANT_IDLE_MS) grants.remove(key, entry)
             return false
         }
         if (refresh) entry.lastUsedMs = now
@@ -157,10 +167,10 @@ class AccessLock(
         grants.values.removeAll { it.deviceId == deviceId }
     }
 
-    private fun matches(password: String): Boolean {
-        val salt = runCatching { decode(state.getString(SALT)) }.getOrNull() ?: return false
-        val expected = runCatching { decode(state.getString(MAC)) }.getOrNull() ?: return false
-        val rounds = state.optInt(ITER).takeIf { it > 0 } ?: return false
+    private fun matches(currentState: JSONObject, password: String): Boolean {
+        val salt = runCatching { decode(currentState.getString(SALT)) }.getOrNull() ?: return false
+        val expected = runCatching { decode(currentState.getString(MAC)) }.getOrNull() ?: return false
+        val rounds = currentState.optInt(ITER).takeIf { it > 0 } ?: return false
         return MessageDigest.isEqual(expected, sealed(password, salt, rounds))
     }
 
@@ -213,6 +223,7 @@ class AccessLock(
         const val MAX_FAILURES = 5
         const val GRANT_IDLE_MS = 30 * 60_000L
         const val ITERATIONS = 600_000
+        private const val MAX_GRANTS_PER_DEVICE = 8
         private const val MAX_DELAY_MS = 10 * 60_000L
         private const val SALT = "salt"
         private const val ITER = "iter"

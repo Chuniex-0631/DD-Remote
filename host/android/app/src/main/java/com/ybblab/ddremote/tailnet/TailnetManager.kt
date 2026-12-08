@@ -171,6 +171,7 @@ class TailnetManager(
         thread(name = "tailnet-interfaces", isDaemon = true) {
             while (process === child && child.isAlive) {
                 Thread.sleep(INTERFACE_POLL_MS)
+                if (process !== child || !child.isAlive) break
                 publishInterfaces(dir)
             }
         }
@@ -226,7 +227,11 @@ class TailnetManager(
 
     @Synchronized
     internal fun cancelPairingInvitation(keepReceipt: Boolean = false) {
-        if (keepReceipt && invitations.view.value.phase == TailcatInvitations.Phase.COMPLETE) return
+        if (keepReceipt && invitations.view.value.phase == TailcatInvitations.Phase.COMPLETE) {
+            // Stop the ephemeral WireGuard pairing listener immediately once pairing succeeded, while keeping UI receipt briefly.
+            if (accountless) tellHelper(JSONObject().put("cmd", "cancel_invite").toString())
+            return
+        }
         invitationClock.removeCallbacks(expireInvitation)
         invitations.cancel()
         if (accountless) tellHelper(JSONObject().put("cmd", "cancel_invite").toString())
@@ -269,6 +274,7 @@ class TailnetManager(
         val child: Process?
         synchronized(this) {
             wanted = false
+            unwatchNetwork()
             child = process
             process = null
         }
@@ -285,9 +291,11 @@ class TailnetManager(
                     runCatching { child.destroyForcibly() }
                 }
             }
-            File(context.filesDir, "tailnet").deleteRecursively()
+            File(context.filesDir, stateDir).deleteRecursively()
             lastInterfaces = ""
-            if (enabled) start() else _state.value = TailnetState(TailnetState.Status.OFF)
+            synchronized(this) {
+                if (enabled) start() else _state.value = TailnetState(TailnetState.Status.OFF)
+            }
         }
     }
 

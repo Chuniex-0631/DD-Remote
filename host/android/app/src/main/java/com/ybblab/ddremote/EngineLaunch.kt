@@ -14,16 +14,19 @@ object EngineLaunch {
     private const val LOG_ROTATE_BYTES = 262_144
     private const val RESTART_DELAY_SECONDS = 5
 
-    fun startCommand(ownApk: String, appUid: Int): String {
+    fun startCommand(ownApk: String, appUid: Int, requireDevSettings: Boolean = true): String {
         require(appUid >= 10_000) { "invalid app uid" }
         val log = "$DIRECTORY/engine.log"
+        val devCheck = if (requireDevSettings) {
+            "[ \"\$(settings get global development_settings_enabled 2>/dev/null)\" != 0 ] || break; "
+        } else ""
         val supervisor = "while :; do " +
             "app_process /system/bin --nice-name=$PROCESS_NAME $MAIN_CLASS $appUid; " +
             "rc=\$?; echo \"\$(date +%s) supervisor: engine exited rc=\$rc\"; " +
             "[ \$rc -eq 0 ] && break; " +
             "sleep $RESTART_DELAY_SECONDS; " +
             "[ -f \"\$CLASSPATH\" ] || break; " +
-            "[ \"\$(settings get global development_settings_enabled 2>/dev/null)\" != 0 ] || break; " +
+            devCheck +
             "done"
         return buildString {
             append("export CLASSPATH=${quote(ownApk)}; ")

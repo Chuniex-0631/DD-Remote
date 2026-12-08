@@ -200,14 +200,28 @@ class Sessions(private val app: RemoteApp) {
     }
 
     internal suspend fun launchEngine(): Boolean = app.bridge.ready() ||
-        runAsShell(EngineLaunch.startCommand(app.applicationInfo.sourceDir, app.applicationInfo.uid))
+        runAsShell(
+            EngineLaunch.startCommand(
+                app.applicationInfo.sourceDir,
+                app.applicationInfo.uid,
+                requireDevSettings = app.access.method.value != AccessMethod.ROOT && app.access.method.value != AccessMethod.SHIZUKU,
+            )
+        )
 
     /** Runs [command] as the shell through the chosen way; false when that way is not ready. */
     private suspend fun runAsShell(command: String): Boolean = withContext(Dispatchers.IO) {
         app.access.runPrivileged(command, 15_000L)?.let { return@withContext it }
         when (app.access.method.value) {
-            AccessMethod.WIRELESS ->
+            AccessMethod.WIRELESS -> {
+                if (!app.pairingManager.isShellReady && app.pairingManager.isPreviouslyPaired) {
+                    app.pairingManager.reconnect(false)
+                    val deadline = System.currentTimeMillis() + 6_000L
+                    while (!app.pairingManager.isShellReady && System.currentTimeMillis() < deadline) {
+                        kotlinx.coroutines.delay(150L)
+                    }
+                }
                 app.pairingManager.isShellReady && !app.pairingManager.shell(command, 15_000L).contains("[ADB_")
+            }
             else -> app.networkAdb.use(onShell = { client -> client.shell(command) }) is NetworkAdb.Result.Ready
         }
     }

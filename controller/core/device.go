@@ -57,6 +57,22 @@ func (d *deviceInfo) get() Device {
 	return d.value
 }
 
+func (d *deviceInfo) fast() Device {
+	c := d.given
+	if c.Platform == "" {
+		if runtime.GOOS == "darwin" {
+			c.Platform = "macos"
+		} else {
+			c.Platform = runtime.GOOS
+		}
+	}
+	if c.Name == "" {
+		host, _ := os.Hostname()
+		c.Name = strings.TrimSuffix(host, ".local")
+	}
+	return c
+}
+
 func readComputer() Device {
 	c := Device{Platform: runtime.GOOS}
 	host, _ := os.Hostname()
@@ -64,7 +80,7 @@ func readComputer() Device {
 	switch runtime.GOOS {
 	case "darwin":
 		c.Platform = "macos"
-		if name := run("scutil", "--get", "ComputerName"); name != "" {
+		if name := run("/usr/sbin/scutil", "--get", "ComputerName"); name != "" {
 			c.Name = name
 		}
 		var hw struct {
@@ -72,11 +88,11 @@ func readComputer() Device {
 				MachineName string `json:"machine_name"`
 			} `json:"SPHardwareDataType"`
 		}
-		if json.Unmarshal([]byte(run("system_profiler", "-json", "SPHardwareDataType")), &hw) == nil && len(hw.Items) > 0 {
+		if json.Unmarshal([]byte(run("/usr/sbin/system_profiler", "-json", "SPHardwareDataType")), &hw) == nil && len(hw.Items) > 0 {
 			// The model as people know it ("MacBook Air"); the chip is not part of the name.
 			c.Model = strings.TrimSpace(hw.Items[0].MachineName)
 		}
-		if v := run("sw_vers", "-productVersion"); v != "" {
+		if v := run("/usr/bin/sw_vers", "-productVersion"); v != "" {
 			c.OS = "macOS " + v
 		}
 	case "windows":

@@ -52,6 +52,7 @@ class EngineBridge(private val context: Context) {
 
     private val engineListener = object : IRemoteEngineListener.Stub() {
         override fun onFrame(frameAtMs: Long, jpeg: ByteArray?) {
+            if (Binder.getCallingUid() != 2000) return
             if (jpeg == null || jpeg.isEmpty() || jpeg.size > MAX_FRAME) return
             frameListeners.forEach { listener ->
                 runCatching { listener.onFrame(frameAtMs, jpeg) }
@@ -59,6 +60,7 @@ class EngineBridge(private val context: Context) {
         }
 
         override fun onH264(streamId: Int, ptsUs: Long, flags: Int, data: ByteArray?) {
+            if (Binder.getCallingUid() != 2000) return
             if (data == null || data.isEmpty() || data.size > MAX_FRAME) return
             h264Listeners.forEach { listener ->
                 runCatching { listener.onPacket(streamId, ptsUs, flags, data) }
@@ -66,6 +68,7 @@ class EngineBridge(private val context: Context) {
         }
 
         override fun onAudio(streamId: Int, ptsUs: Long, flags: Int, data: ByteArray?) {
+            if (Binder.getCallingUid() != 2000) return
             if (data == null || data.isEmpty() || data.size > MAX_AUDIO_PACKET) return
             audioListeners.forEach { listener ->
                 runCatching { listener.onPacket(streamId, ptsUs, flags, data) }
@@ -73,6 +76,7 @@ class EngineBridge(private val context: Context) {
         }
 
         override fun onState(json: String?) {
+            if (Binder.getCallingUid() != 2000) return
             if (json.isNullOrEmpty()) return
             stateListeners.forEach { listener ->
                 runCatching { listener.onState(json) }
@@ -80,26 +84,35 @@ class EngineBridge(private val context: Context) {
         }
     }
 
+    private val offerExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ddremote-engine-offer").apply { isDaemon = true }
+    }
+
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            try {
-                if (intent.action != ACTION) return
-                val extras = intent.extras ?: return
-                val info = context.packageManager.getPackageInfo(context.packageName, 0)
-                if (extras.getInt("uid", -1) != 2000 || extras.getInt("protocol", -1) != PROTOCOL_VERSION ||
-                    extras.getString("source") != context.applicationInfo.sourceDir ||
-                    extras.getLong("updated", -1) != info.lastUpdateTime
-                ) return
-                val binder = extras.getBinder("binder")?.takeIf { it.isBinderAlive } ?: return
-                if (service.get()?.asBinder() == binder) return
-                val remote = IRemoteEngine.Stub.asInterface(binder)
-                if (remote.protocolVersion != PROTOCOL_VERSION || remote.uid != 2000) return
-                remote.attach(owner, engineListener, textInput)
-                binder.linkToDeath({ service.compareAndSet(remote, null) }, 0)
-                service.set(remote)
-                if (!binder.isBinderAlive) service.compareAndSet(remote, null)
-            } catch (error: Exception) {
-                Log.w("DDRemote", "Engine offer rejected: ${error.javaClass.simpleName}")
+            if (intent.action != ACTION) return
+            val extras = intent.extras ?: return
+            val pending = goAsync()
+            offerExecutor.execute {
+                try {
+                    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                    if (extras.getInt("uid", -1) != 2000 || extras.getInt("protocol", -1) != PROTOCOL_VERSION ||
+                        extras.getString("source") != context.applicationInfo.sourceDir ||
+                        extras.getLong("updated", -1) != info.lastUpdateTime
+                    ) return@execute
+                    val binder = extras.getBinder("binder")?.takeIf { it.isBinderAlive } ?: return@execute
+                    if (service.get()?.asBinder() == binder) return@execute
+                    val remote = IRemoteEngine.Stub.asInterface(binder)
+                    if (remote.protocolVersion != PROTOCOL_VERSION || remote.uid != 2000) return@execute
+                    remote.attach(owner, engineListener, textInput)
+                    binder.linkToDeath({ service.compareAndSet(remote, null) }, 0)
+                    service.set(remote)
+                    if (!binder.isBinderAlive) service.compareAndSet(remote, null)
+                } catch (error: Exception) {
+                    Log.w("DDRemote", "Engine offer rejected: ${error.javaClass.simpleName}")
+                } finally {
+                    pending.finish()
+                }
             }
         }
     }

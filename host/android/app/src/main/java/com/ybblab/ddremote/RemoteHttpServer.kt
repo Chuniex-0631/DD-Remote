@@ -86,7 +86,9 @@ class RemoteHttpServer(
     @Volatile private var activeDisplayId = android.view.Display.INVALID_DISPLAY
     @Volatile private var displayDensity = 320
     private val uiPrefs by lazy { context.getSharedPreferences("ui", Context.MODE_PRIVATE) }
-    private val customWallpapers by lazy { CustomWallpapers(context) }
+    private val customWallpapers: CustomWallpapers by lazy {
+        (context.applicationContext as? RemoteApp)?.customWallpapers ?: CustomWallpapers(context)
+    }
     private val appIconCache = ConcurrentHashMap<String, ByteArray>()
     private val workers = ThreadPoolExecutor(4, 24, 60, TimeUnit.SECONDS, SynchronousQueue())
     private val socketWorkers = ThreadPoolExecutor(0, 64, 60, TimeUnit.SECONDS, SynchronousQueue())
@@ -574,7 +576,7 @@ class RemoteHttpServer(
                     addAction(Intent.ACTION_PACKAGE_REPLACED)
                     addDataScheme("package")
                 },
-                androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
             )
         }.isSuccess
         watchNetwork()
@@ -710,6 +712,7 @@ class RemoteHttpServer(
                 if (!MessageDigest.isEqual(header.copyOfRange(0, 32), secret)) return
                 val peer = header.copyOfRange(32, 48)
                 val pairingFields = if (peer.all { it == 0.toByte() }) {
+                    if (accountless == null) return
                     val metadata = ByteArray(TailcatInvitations.BRIDGE_ID_BYTES + TailcatInvitations.BRIDGE_KEY_BYTES)
                     if (!readFully(raw.inputStream, metadata)) return
                     metadata.toString(Charsets.US_ASCII)
@@ -1064,6 +1067,7 @@ class RemoteHttpServer(
                 onControl = { text ->
                     if (session.rtcAttempt === attempt && session.canUseSession()) {
                         if (trust.accepts(session.token)) {
+                            trust.touch(session.deviceId)
                             session.lastDirectActivity = SystemClock.elapsedRealtime()
                             handleWsCommand(session, text)
                         }
@@ -1255,7 +1259,9 @@ class RemoteHttpServer(
                     workers.execute {
                         if (!session.canUseSession()) return@execute
                         val reply = executeAsyncWsCommand(type, msg)
-                        if (reply != null) session.enqueueText(reply.toString())
+                        if (reply != null) {
+                            if (viaWebSocket) session.enqueueText(reply.toString()) else session.sendReliable(reply.toString())
+                        }
                     }
                 }
             }
@@ -1291,15 +1297,18 @@ class RemoteHttpServer(
             .getOrElse { JSONObject().put("type", "error").put("error", "engine_unavailable") }
         "launch" -> {
             val component = msg.optString("component")
-            if (!allowedComponents().contains(component)) {
-                JSONObject().put("type", "error").put("error", "app_not_allowed")
+            val reply = if (!allowedComponents().contains(component)) {
+                JSONObject().put("ok", false).put("error", "app_not_allowed")
             } else {
                 runCatching {
                     check(ensureDisplayReady(launchHome = false))
                     bridge.call(JSONObject().put("op", "launch").put("component", component)).json
-                        .also(::filterEngineStatus).put("type", "launch_result")
-                }.getOrElse { JSONObject().put("type", "error").put("error", "engine_unavailable") }
+                        .also(::filterEngineStatus)
+                }.getOrElse { JSONObject().put("ok", false).put("error", "engine_unavailable") }
             }
+            reply.put("type", "launch_result")
+            if (msg.has("requestId")) reply.put("requestId", msg.optLong("requestId"))
+            reply
         }
         else -> null
     }
@@ -1447,7 +1456,11 @@ class RemoteHttpServer(
         }
         require(headers["host"]?.matches(Regex("[A-Za-z0-9.\\-\\[\\]:]+")) == true)
         require(!headers.containsKey("transfer-encoding"))
-        val length = headers["content-length"]?.toIntOrNull() ?: 0
+        val rawLength = headers["content-length"]
+        val length = if (rawLength == null) 0 else {
+            require(rawLength.isNotEmpty() && rawLength.all { it in '0'..'9' })
+            requireNotNull(rawLength.toIntOrNull())
+        }
         require(length >= 0 && (first[0] != "GET" || length == 0))
         // Only a wallpaper upload from an unlocked paired controller may carry more than a small JSON body.
         val wallpaperDevice = if (first[0] == "POST" && first[1] == "/api/wallpaper" &&
@@ -1477,6 +1490,15 @@ class RemoteHttpServer(
         val ip = remoteAddress?.hostAddress.orEmpty()
         val limit = if (remoteAddress?.isLoopbackAddress == true) MAX_PAIR_PER_MIN_LOOPBACK else MAX_PAIR_PER_MIN_LAN
         val now = SystemClock.elapsedRealtime()
+        if (pairAttemptsByIp.size >= 256 && !pairAttemptsByIp.containsKey(ip)) {
+            pairAttemptsByIp.entries.removeIf { (_, q) ->
+                synchronized(q) {
+                    while (q.isNotEmpty() && now - q.first() > PAIR_WINDOW_MS) q.removeFirst()
+                    q.isEmpty()
+                }
+            }
+            if (pairAttemptsByIp.size >= 256) return false
+        }
         val window = pairAttemptsByIp.computeIfAbsent(ip) { ArrayDeque() }
         synchronized(window) {
             while (window.isNotEmpty() && now - window.first() > PAIR_WINDOW_MS) window.removeFirst()
@@ -1514,6 +1536,13 @@ class RemoteHttpServer(
         lanEntry: LanListener?,
     ): Response {
         check(running) { "session stopped" }
+        if (request.path == "/api/presence" && request.method == "GET") {
+            // A presence check does not count as controller activity or unlock the session.
+            if (bearerDevice(request.headers["authorization"]) == null) {
+                return json(401, JSONObject().put("error", "not_authorized"))
+            }
+            return Response(204, "text/plain", ByteArray(0))
+        }
         if (request.method == "GET") when (request.path) {
             "/" -> return asset("index.html", "text/html; charset=utf-8")
             "/app.js" -> return asset("app.js", "text/javascript; charset=utf-8")
@@ -1893,6 +1922,7 @@ class RemoteHttpServer(
     private fun writeResponse(out: BufferedOutputStream, response: Response, keepAlive: Boolean) {
         val reason = when (response.status) {
             200 -> "OK"
+            204 -> "No Content"
             400 -> "Bad Request"
             401 -> "Unauthorized"
             403 -> "Forbidden"
@@ -2190,6 +2220,7 @@ class RemoteHttpServer(
             control = null
             rtcAttempt = null
             if (wsSessions.remove(this)) {
+                if (wsSessions.isEmpty()) quality.reset()
                 val durationMs = (System.currentTimeMillis() - connectedAtMs).coerceAtLeast(0L)
                 sessionEvents.execute {
                     val apps = synchronized(appsUsed) { appsUsed.toList() }
@@ -2332,11 +2363,15 @@ class RemoteHttpServer(
         internal fun closeReason(kind: String, name: String): String {
             val out = StringBuilder(kind).append('|')
             var bytes = out.length
-            for (ch in name) {
-                val size = ch.toString().toByteArray(Charsets.UTF_8).size
+            var i = 0
+            while (i < name.length) {
+                val cp = name.codePointAt(i)
+                val chars = Character.toChars(cp)
+                val size = String(chars).toByteArray(Charsets.UTF_8).size
                 if (bytes + size > 120) break
-                out.append(ch)
+                out.append(chars)
                 bytes += size
+                i += Character.charCount(cp)
             }
             return out.toString()
         }

@@ -141,7 +141,12 @@ func runAccountless(scanner *bufio.Scanner, dir, target, port, initialInterface 
 			}
 			return err
 		}
-		peer, ok := server.PeerKey(conn.RemoteAddr())
+		ra := conn.RemoteAddr()
+		if ra == nil {
+			conn.Close()
+			continue
+		}
+		peer, ok := server.PeerKey(ra)
 		if !ok || !allowed.Contains(peer) {
 			conn.Close()
 			continue

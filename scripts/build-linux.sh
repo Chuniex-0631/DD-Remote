@@ -15,8 +15,10 @@ case "$(uname -m)" in x86_64|amd64) goarch=amd64 ;; aarch64|arm64) goarch=arm64 
 rm -rf "$out"
 mkdir -p "$out/licenses"
 
-cc -O2 -Wall -Wno-deprecated-declarations -DDD_VERSION="\"$version\"" "$root/controller/linux/ddremote.c" \
+cc -O2 -Wall -Wno-deprecated-declarations -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIE -pie \
+  -Wl,-z,relro,-z,now -DDD_VERSION="\"$version\"" "$root/controller/linux/ddremote.c" \
   $(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1) -lm -o "$out/dd-remote"
+strip "$out/dd-remote"
 
 cp "$root/design/ui.css" "$root/controller/core/shell/"; cp "$root/design/logo-controller.svg" "$root/controller/core/shell/logo.svg"
 (cd "$root/controller/core" &&

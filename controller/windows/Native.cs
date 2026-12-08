@@ -38,6 +38,9 @@ static class Native
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
 
+    [DllImport("kernel32.dll")]
+    public static extern ushort GetUserDefaultUILanguage();
+
     // Authenticode verifies the actual installer, then the certificates bind it to this app.
     public static bool IsTrustedUpdate(string installed, string installer)
     {

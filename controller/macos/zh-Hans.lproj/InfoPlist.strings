@@ -1,3 +1,4 @@
 "CFBundleDisplayName" = "DD远程";
 "CFBundleName" = "DD远程";
 "NSCameraUsageDescription" = "扫描 Android 设备上显示的配对二维码。";
+"NSLocalNetworkUsageDescription" = "发现并连接同一 Wi‑Fi 下的 Android 设备。";

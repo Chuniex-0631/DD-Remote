@@ -16,7 +16,8 @@ import java.nio.ByteBuffer
 internal object VideoChunker {
     const val TYPE = 0x03
     const val HEADER = 22
-    const val MAX_PAYLOAD = 60_000
+    // RFC 8831 recommends <= 16 KiB messages on SCTP data channels so single UDP packet loss does not amplify.
+    const val MAX_PAYLOAD = 15_000
 
     fun chunk(frameId: Int, streamId: Int, ptsUs: Long, key: Boolean, data: ByteArray): List<ByteBuffer> {
         val count = maxOf(1, (data.size + MAX_PAYLOAD - 1) / MAX_PAYLOAD)

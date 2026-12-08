@@ -52,7 +52,7 @@ Report vulnerabilities privately as described in [SECURITY.md](../../SECURITY.md
 
 ## Getting started
 
-1. Download from [Releases](https://github.com/ybblab/DD-Remote/releases). Install `Host` on the phone (Android 13+) and `Controller` on the device you’ll use to control it.
+1. Download from [Releases](https://github.com/ybblab/DD-Remote/releases). Install `Host` on the phone (Android 13+) and `Controller` on the device you’ll use to control it. New Android APKs require a 64-bit Android system.
 2. Follow the [website guide](https://dd-remote.ybblab.com/download/) to grant permissions and pair your devices. On iOS, [self-signing is required](../en/ios-install.md).
 
 ## Building from source

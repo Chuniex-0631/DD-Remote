@@ -124,9 +124,11 @@ class ShizukuShell(private val context: Context) {
             val remote = bind() ?: return "[SHIZUKU_SERVICE_UNAVAILABLE]"
             remote.execute(command, timeoutMs)
         } catch (error: Exception) {
-            release()
             if (error is InterruptedException) Thread.currentThread().interrupt()
             "[SHIZUKU_ERROR] ${error.javaClass.simpleName}"
+        } finally {
+            // Release the privileged helper process right after launching the detached shell engine.
+            release()
         }
     }
 

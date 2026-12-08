@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System;
+using System.IO;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -20,6 +21,25 @@ static class Program
             return;
         }
         ApplicationConfiguration.Initialize();
-        Application.Run(new MainForm());
+        var rawEnvDir = Environment.GetEnvironmentVariable("DDREMOTE_DATA_DIR");
+        var dataDir = rawEnvDir?.Trim().Trim('"');
+        if (string.IsNullOrWhiteSpace(dataDir))
+        {
+            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrWhiteSpace(localAppData))
+            {
+                var strings = Strings.For(null);
+                MessageBox.Show($"{strings.InvalidDataDirectory}\n\n%LOCALAPPDATA%", strings.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
+            dataDir = Path.Combine(localAppData, "DDRemote");
+        }
+        if (!Path.IsPathFullyQualified(dataDir) || dataDir.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            var strings = Strings.For(null);
+            MessageBox.Show($"{strings.InvalidDataDirectory}\n\n{dataDir}", strings.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            return;
+        }
+        Application.Run(new MainForm(dataDir));
     }
 }

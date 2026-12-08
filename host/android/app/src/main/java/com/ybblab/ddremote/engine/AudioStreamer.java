@@ -131,7 +131,11 @@ final class AudioStreamer implements AutoCloseable {
         if (!scope.equals(attemptedScope) || (active && invalidatedStream == streamSeq)) {
             stopLocked("");
             attemptedScope = scope;
-            if (!scope.isEmpty()) startLocked(desiredCodec, scope);
+            if (!scope.isEmpty()) {
+                startLocked(desiredCodec, scope);
+                // If opening the audio policy failed transiently, clear attemptedScope so the next refresh retries.
+                if (!active) attemptedScope = Map.of();
+            }
         }
         handler.postDelayed(refreshScope, SCOPE_REFRESH_MS);
     }

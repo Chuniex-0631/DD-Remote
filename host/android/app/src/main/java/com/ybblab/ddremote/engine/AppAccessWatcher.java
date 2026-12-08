@@ -62,7 +62,11 @@ final class AppAccessWatcher {
         KINDS.put("android:read_media_audio", "media");
         KINDS.put("android:read_media_visual_user_selected", "media");
         KINDS.put("android:access_media_location", "media");
+        KINDS.put("android:read_external_storage", "media");
+        KINDS.put("android:write_external_storage", "media");
+        KINDS.put("android:manage_external_storage", "media");
         KINDS.put("android:read_clipboard", "clipboard");
+        KINDS.put("android:write_clipboard", "clipboard");
         KINDS.put("android:fine_location", "location");
         KINDS.put("android:coarse_location", "location");
         KINDS.put("android:project_media", "screen_capture");
@@ -228,11 +232,13 @@ final class AppAccessWatcher {
     private boolean onVirtualDisplay(String packageName) {
         long now = SystemClock.elapsedRealtime();
         long[] cached = onDisplay.get(packageName);
-        if (cached != null && now - cached[1] < DISPLAY_CHECK_MS) return cached[0] == 1L;
+        // Only cache positive display hits so an app opened immediately after a background op is never missed.
+        if (cached != null && cached[0] == 1L && now - cached[1] < DISPLAY_CHECK_MS) return true;
         int id = displayId.getAsInt();
         boolean on = id > Display.DEFAULT_DISPLAY && DisplayContentInspector.findRootTaskForPackage(id, packageName) >= 0;
         if (onDisplay.size() > 256) onDisplay.clear();
-        onDisplay.put(packageName, new long[]{on ? 1L : 0L, now});
+        if (on) onDisplay.put(packageName, new long[]{1L, now});
+        else onDisplay.remove(packageName);
         return on;
     }
 }

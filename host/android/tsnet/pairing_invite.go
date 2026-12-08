@@ -82,7 +82,12 @@ func servePairingInvite(ctx context.Context, target, id string) {
 		if err != nil {
 			return
 		}
-		peer, ok := server.PeerKey(conn.RemoteAddr())
+		ra := conn.RemoteAddr()
+		if ra == nil {
+			conn.Close()
+			continue
+		}
+		peer, ok := server.PeerKey(ra)
 		mu.Lock()
 		if ok && invited.IsZero() {
 			invited = peer

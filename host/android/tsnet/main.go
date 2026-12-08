@@ -85,6 +85,7 @@ func main() {
 	// The app's first line carries the keys, before anything touches the state: the 32-byte key that seals the
 	// Tailscale state (the app keeps it wrapped by Android Keystore) and the loopback bridge secret.
 	commands := bufio.NewScanner(os.Stdin)
+	commands.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	stateKey, err := readInit(commands)
 	if err != nil {
 		lock.release()
@@ -206,8 +207,11 @@ func main() {
 		go func() {
 			defer func() { <-connections }()
 			defer c.Close()
-			if !peerAllowed(lc, c.RemoteAddr().String()) {
-				emit(map[string]any{"type": "peer_rejected"})
+			ra := c.RemoteAddr()
+			if ra == nil || !peerAllowed(lc, ra.String()) {
+				if ra != nil {
+					emit(map[string]any{"type": "peer_rejected"})
+				}
 				return
 			}
 			forwardConnection(c, *forward)
@@ -217,10 +221,15 @@ func main() {
 
 // forwardConnection authenticates the hop to the phone's HTTPS server and preserves the peer address.
 func forwardConnection(c net.Conn, target string) {
-	var peer [16]byte
-	if addr, err := netip.ParseAddrPort(c.RemoteAddr().String()); err == nil {
-		peer = addr.Addr().As16()
+	ra := c.RemoteAddr()
+	if ra == nil {
+		return
 	}
+	addr, err := netip.ParseAddrPort(ra.String())
+	if err != nil || !addr.Addr().IsValid() || addr.Addr().IsUnspecified() {
+		return
+	}
+	peer := addr.Addr().As16()
 	forwardBridge(c, target, peer[:])
 }
 

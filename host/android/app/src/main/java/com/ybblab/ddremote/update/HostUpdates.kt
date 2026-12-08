@@ -125,12 +125,17 @@ internal class HostUpdates(context: Context) {
                     HostUpdateState(UpdateStatus.NETWORK)
                 }
                 ensureActive()
-                prefs.edit {
-                    putLong("checked", System.currentTimeMillis())
-                    putString("manifest", body)
-                    putString("status", result.status.name)
+                if (result.status != UpdateStatus.NETWORK) {
+                    prefs.edit {
+                        putLong("checked", System.currentTimeMillis())
+                        putString("manifest", body)
+                        putString("status", result.status.name)
+                    }
+                    current.value = result
+                } else {
+                    // Do not cache transient network failures or wipe a previously discovered release offer.
+                    current.value = if (previous.release != null) previous else result
                 }
-                current.value = result
                 result
             }
         } catch (e: CancellationException) {

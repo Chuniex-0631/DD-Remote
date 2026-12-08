@@ -34,7 +34,7 @@ import java.util.concurrent.TimeUnit
 /** The always-on, visible session with lockscreen virtual-display recovery and live viewer status. */
 class RemoteService : Service() {
     private val executor = Executors.newSingleThreadScheduledExecutor()
-    private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val serverLock = Any()
     private val mainHandler = Handler(android.os.Looper.getMainLooper())
     private val prefs by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
@@ -75,7 +75,9 @@ class RemoteService : Service() {
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
         }
-        registerReceiver(screenReceiver, filter)
+        androidx.core.content.ContextCompat.registerReceiver(
+            this, screenReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         screenReceiverRegistered = true
     }
 
@@ -110,6 +112,23 @@ class RemoteService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // Recover cleanly if the owner toggled Remote OFF and quickly back ON before Android destroyed this instance.
+        if (intentionalStop) {
+            intentionalStop = false
+            val stopped = synchronized(serverLock) {
+                val prev = server
+                server = null
+                current = null
+                prev
+            }
+            stopped?.let {
+                app.lan.detach(it)
+                runCatching { it.close() }
+            }
+            recovery?.cancel(false)
+            recovery = null
+            engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        }
         prefs.edit().putBoolean("active", true).apply()
         if (Build.VERSION.SDK_INT >= 34) {
             startForeground(NOTIFICATION_ID, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
@@ -118,7 +137,7 @@ class RemoteService : Service() {
         }
         if (prefs.getBoolean(KEEP_READY, false)) armStandby()
         state = State.STARTING
-        if (recovery == null) {
+        if (recovery == null || recovery?.isCancelled == true || recovery?.isDone == true) {
             recovery = executor.scheduleWithFixedDelay({ keepSessionRunning() }, 0, 2, TimeUnit.SECONDS)
         } else if (server != null) state = State.RUNNING
         return START_STICKY
@@ -379,9 +398,14 @@ class RemoteService : Service() {
         }
         if (intentionalStop) {
             sendBroadcast(Intent(VirtualHomeActivity.ACTION_CLOSE).setPackage(packageName))
-            Thread({ runCatching { app.bridge.call("stop") } }, "remote-engine-stop").start()
-            startedAtMs = 0L
-            state = State.IDLE
+            Thread({
+                // Do not kill a newly started session's engine if the owner already turned Remote back ON.
+                if (!app.sessions.enabled.value) runCatching { app.bridge.call("stop") }
+            }, "remote-engine-stop").start()
+            if (!app.sessions.enabled.value) {
+                startedAtMs = 0L
+                state = State.IDLE
+            }
         }
         executor.shutdownNow()
         engineScope.cancel()

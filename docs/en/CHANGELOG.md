@@ -8,6 +8,14 @@
 All notable changes to DD-Remote are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.1] - 2026-12-08
+
+- The controller shows a device online after the host confirms the existing pairing. After clearing the host app's data, the old pairing shows as offline. Pair again to resume access.
+- Improved recovery after locking, unlocking, and switching networks. Reconnecting resynchronizes the virtual desktop, and failed or timed-out app launches show a message. Improved video recovery on foldable devices.
+- Fixed video, audio, and input issues across controller platforms. Windows, macOS, and Linux show core startup errors. Windows can use a specified writable data directory.
+- The Windows and macOS controllers can open the official releases page for a manual update if publisher verification fails. Both packages retain the ybblab self-signed certificate, which may trigger system warnings. The macOS package has not been notarized by Apple.
+- Update the host and controller together. The Android host APK supports `arm64-v8a` and `x86_64`. Devices that can only run 32-bit apps should stay on `0.2.0`. The iPhone and iPad package requires self-signing.
+
 ## [0.2.0]
 
 - Added Tailcat for remote access across networks without signing in. Scan a QR code or paste a one-time invitation, then have the Android device owner verify and approve the pairing.

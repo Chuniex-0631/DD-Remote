@@ -43,6 +43,7 @@ class AirAdbKey private constructor(
     val sslContext: SSLContext by lazy { createSslContext() }
 
     fun signToken(token: ByteArray): ByteArray {
+        require(token.size == 20) { "Invalid ADB auth token size: ${token.size}" }
         val digestInfo = byteArrayOf(
             0x30, 0x21, 0x30, 0x09, 0x06, 0x05, 0x2b, 0x0e,
             0x03, 0x02, 0x1a, 0x05, 0x00, 0x04, 0x14

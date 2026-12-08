@@ -245,6 +245,7 @@
   function maybeShowDeskIntro() {
     const panel = $('desk-intro');
     if (deskIntroOff || deskIntroShown || !panel) return;
+    if (stopped || workspace.hidden === true || screenLocked || drawer.hidden === false || tasksSheet.hidden === false) return;
     deskIntroShown = true;
     panel.hidden = false;
     $('desk-intro-ok')?.focus({ preventScroll: true });
@@ -424,13 +425,14 @@
   let lastMediaAt = 0;
   let wsVideoExpectedAt = 0, wsVideoProbeAt = 0;
   let pingTimer = null, statusTimer = null, pollTimer = null, reconnectTimer = null;
+  let fallbackRequest = null;
   let frameCounter = 0, fpsWindowStart = performance.now(), lastPaintAt = 0;
   let preferH264 = typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function';
   let temporaryJpeg = false;
   const decoders = new Map(); // Each path keeps its own references while the direct stream is being tried.
   let decoderConfig = null, h264Config = null, lastPaintedPts = -Infinity;
   let decoderGen = 0, pendingStreamId = 0, pendingChunks = [];
-  let frameRecoverySince = 0, lastKeyRequestAt = -Infinity, retriedDecoder = false;
+  let frameRecoverySince = 0, lastKeyRequestAt = -Infinity, retriedDecoder = false, frameRecoveryRetries = 0;
   let rtcVideoCommitted = false, directFrameProbeAt = 0;
 
   let serverPin = '';
@@ -747,6 +749,7 @@
   function picturePresented(transport, mode) {
     hasRenderedFrame = true;
     frameRecoverySince = 0;
+    frameRecoveryRetries = 0;
     wsVideoProbeAt = 0;
     if (localHomeLeaving) finishLeavingHome();
     if (streamBadge.textContent !== mode) streamBadge.textContent = mode;
@@ -990,6 +993,7 @@
   }
 
   function closeTransport() {
+    clearLocalHome();
     pendingJpeg = null;
     resetAudioPlayback();
     closeRtc();
@@ -1014,6 +1018,7 @@
     clearHandoverProbe();
     if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
     if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+    stopFallbackPoll();
     if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
     if (ws) {
       const target = ws;
@@ -1024,8 +1029,10 @@
   }
 
   async function api(path, method = 'GET', body, signal) {
-    const headers = { Authorization: 'Bearer ' + token };
-    if (unlockGrant) headers['X-DD-Unlock'] = unlockGrant;
+    const requestToken = token, requestGrant = unlockGrant;
+    const currentAuth = () => token === requestToken && unlockGrant === requestGrant && !signal?.aborted;
+    const headers = { Authorization: 'Bearer ' + requestToken };
+    if (requestGrant) headers['X-DD-Unlock'] = requestGrant;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     const response = await fetch(path, {
       method, headers, signal,
@@ -1033,15 +1040,16 @@
       cache: 'no-store'
     });
     if (response.status === 401) {
-      token = '';
-      saveToken('');
-      showPair();
+      if (currentAuth()) {
+        saveToken('');
+        showPair();
+      }
       throw Error('unauthorized');
     }
     if (!response.ok) {
       let detail = '';
       try { detail = (await response.json()).error || ''; } catch (_) {}
-      if (response.status === 403 && detail === 'locked') showLock();
+      if (response.status === 403 && detail === 'locked' && currentAuth()) showLock();
       const error = Error(detail || words.operationFailed);
       error.status = response.status;
       error.code = detail;
@@ -1203,9 +1211,9 @@
   const canResumeDirect = () => !engineRecovering && !!sessionId && !!rtcControl();
   const out = {
     send(text, channel = inputChannel()) {
-      if (engineRecovering || !channel) return;
-      if (channel.readyState !== 'open' && channel.readyState !== WebSocket.OPEN) return;
-      try { channel.send(text); } catch (_) { /* The channel closed while sending. */ }
+      if (engineRecovering || !channel) return false;
+      if (channel.readyState !== 'open' && channel.readyState !== WebSocket.OPEN) return false;
+      try { channel.send(text); return true; } catch (_) { return false; }
     }
   };
 
@@ -1245,7 +1253,7 @@
     const key = (view.getUint8(1) & 1) !== 0;
     const id = view.getUint32(2), index = view.getUint16(6), count = view.getUint16(8);
     const streamId = view.getUint32(10), pts = Number(view.getBigInt64(14));
-    if (!count || count > 16 || index >= count || id <= lastFrameId) return;
+    if (!count || count > 64 || index >= count || id <= lastFrameId) return;
     if (streamId < Math.max(h264Config?.streamId || 0, pendingStreamId)) return;
     let f = frames.get(id);
     if (!f) { f = { parts: new Array(count), got: 0 }; frames.set(id, f); }
@@ -1395,9 +1403,9 @@
         if (temporaryJpeg) {
           preferH264 = true;
           temporaryJpeg = false;
-          ws.send(JSON.stringify({ type: 'video', mode: 'h264' }));
+          if (live()) ws.send(JSON.stringify({ type: 'video', mode: 'h264' }));
         }
-        ctl.send(JSON.stringify({ type: 'ping', t: performance.now() }));
+        if (ctl.readyState === 'open') ctl.send(JSON.stringify({ type: 'ping', t: performance.now() }));
         updateQuality();
         detectRtcPath(attempt);
       };
@@ -1518,7 +1526,7 @@
       handoverPingAt = performance.now();
       handoverTimer = setTimeout(() => {
         clearHandoverProbe();
-        if (ws === socket && !rtcControl()) relink();
+        if (ws === socket) relink();
       }, HANDOVER_PROBE_MS);
     }
     probeLinks();
@@ -1622,6 +1630,16 @@
       }
       if (msg.type === 'apps_changed') { loadLocalApps(); return; }
       if (msg.type === 'home') { setPhoneHome(msg.visible === true); return; }
+      if (msg.type === 'launch_result') {
+        if (msg.leakedToDefaultDisplay === true) leakBanner.hidden = false;
+        if (!homeLaunch || (msg.requestId !== undefined && msg.requestId !== homeLaunch.id)) return;
+        if (msg.ok === true) out.send(JSON.stringify({ type: 'status' }));
+        else {
+          clearHomeLaunch();
+          showNote(localizeServerError(msg.error));
+        }
+        return;
+      }
       if (msg.type === 'keyboard_requested') {
         if (nativeKeyboard && !nativeKeyboardShown && !workspace.hidden && !screenLocked &&
             !engineRecovering && $('settings').hidden && !workspace.classList.contains('home-active')) {
@@ -1717,10 +1735,12 @@
         // The browser accepted compressed frames but never output a picture.
         retriedDecoder = true;
         initH264Decoder(h264Config, true);
-      } else if (waiting > 8000 && rtc?.ready) {
+      } else if (waiting > 8000 && rtc?.ready && frameRecoveryRetries < 2) {
+        frameRecoveryRetries++;
         frameRecoverySince = now;
         retryRtc(rtc, 'no decoded video after key frame requests');
-      } else if (waiting > 12000 && !rtc?.ready) {
+      } else if (waiting > 12000 || (waiting > 8000 && rtc?.ready && frameRecoveryRetries >= 2)) {
+        frameRecoveryRetries = 0;
         fallbackToJpeg(true);
       } else {
         requestKeyFrame();
@@ -1901,6 +1921,7 @@
         clearTimeout(connectTimer);
         clearTimeout(pollTimer);
         pollTimer = null;
+        stopFallbackPoll();
         const resumed = rtc && resumeSession === msg.session;
         if (resumed) rtc.socket = socket;
         else if (resumeSession) {
@@ -1925,7 +1946,7 @@
         sentQuality = '';
         updateQuality();
         if (!mediaWs) connectVideoSocket();
-        socket.send(JSON.stringify({ type: 'local_home', on: true }));
+        socket.send(JSON.stringify({ type: 'local_home', on: localHomeShown }));
         requestSound();
         loadLocalApps();
         beginRtc();
@@ -1968,21 +1989,24 @@
     reconnectTimer = setTimeout(connectWebSocket, retryMs);
   }
 
-  let fallbackLoading = false;
+  function stopFallbackPoll() {
+    fallbackRequest?.abort();
+    fallbackRequest = null;
+  }
+
   async function scheduleFallbackPoll() {
-    if (stopped || fallbackLoading || canResumeDirect() || live()) return;
-    fallbackLoading = true;
-    const request = new AbortController();
+    if (stopped || fallbackRequest || canResumeDirect() || live()) return;
+    const request = fallbackRequest = new AbortController();
     const deadline = setTimeout(() => request.abort(), 4000);
     try {
       const response = await api('/api/frame', 'GET', undefined, request.signal);
       const blob = await response.blob();
-      if (!stopped && !live() && !canResumeDirect()) {
+      if (fallbackRequest === request && !stopped && !live() && !canResumeDirect()) {
         engineRecovering = false;
         renderJpegBlob(blob, 'http');
       }
     } catch (e) {
-      if (!stopped && token && !live() && !canResumeDirect()) {
+      if (fallbackRequest === request && !stopped && token && !live() && !canResumeDirect()) {
         if (e.code === 'engine_unavailable') showEngineRecovery();
         else if (e.status === 503) { engineRecovering = false; if (linkKind !== 'picture') setLink('opening'); }
         else if (linkKind === 'engine' || linkKind === 'opening' || linkKind === 'picture') {
@@ -1993,8 +2017,10 @@
       }
     } finally {
       clearTimeout(deadline);
-      fallbackLoading = false;
-      if (!stopped && !live() && !canResumeDirect()) pollTimer = setTimeout(scheduleFallbackPoll, 500);
+      if (fallbackRequest === request) {
+        fallbackRequest = null;
+        if (!stopped && !live() && !canResumeDirect()) pollTimer = setTimeout(scheduleFallbackPoll, 500);
+      }
     }
   }
 
@@ -2064,6 +2090,7 @@
     const box = screen.getBoundingClientRect();
     const aspect = edgeToEdge && !canvas.hidden && canvas.height > 0 ? canvas.width / canvas.height : displayW / displayH;
     const w = Math.min(box.width, box.height * aspect), h = w / aspect;
+    if (!(w > 0) || !(h > 0)) return { x: 0, y: 0 };
     const left = box.left + (box.width - w) / 2, top = box.top + (box.height - h) / 2;
     return {
       x: Math.max(0, Math.min(displayW - 1, Math.floor((event.clientX - left) * displayW / w))),
@@ -2089,9 +2116,14 @@
     return -1;
   }
 
+  function isChannelOpen(channel) {
+    return !!channel && (channel.readyState === 'open' || channel.readyState === WebSocket.OPEN);
+  }
+
   function sendTouch(action, idx, time) {
-    if (!inputChannel()) return;
-    if (action === 0) gestureChannel = inputChannel();
+    if (screenLocked) return;
+    if (action === 0 || !isChannelOpen(gestureChannel)) gestureChannel = inputChannel();
+    if (!gestureChannel) return;
     const pts = [...fingers.values()].map(f => ({ id: f.slot, x: f.x, y: f.y }));
     if (!pts.length) return;
     out.send(JSON.stringify({
@@ -2100,6 +2132,18 @@
     }), gestureChannel);
     if (action === 1 || action === 3) gestureChannel = null;
   }
+
+  function cancelActivePointers() {
+    clearTimeout(pinchTimer);
+    pinch = null;
+    edgeCandidate = null;
+    clearEdgeHints();
+    if (!fingers.size) return;
+    sendTouch(3, 0, performance.now());
+    fingers.clear();
+  }
+  window.addEventListener('blur', cancelActivePointers);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancelActivePointers(); });
 
   const edgeL = $('edge-l'), edgeR = $('edge-r');
   function showEdgeProgress(c, e) {
@@ -2159,14 +2203,12 @@
     if (edgeCandidate && edgeCandidate.id === e.pointerId) { showEdgeProgress(edgeCandidate, e); return; }
     const finger = fingers.get(e.pointerId);
     if (!finger) return;
-    // Coalesced samples keep the curve of a fast swipe without sending every browser event twice.
     const samples = e.getCoalescedEvents ? e.getCoalescedEvents() : [];
-    for (const sample of (samples.length ? samples : [e])) {
-      const p = point(sample);
-      finger.x = p.x;
-      finger.y = p.y;
-    }
-    sendTouch(2, 0, e.timeStamp);
+    const latest = samples.length ? samples[samples.length - 1] : e;
+    const p = point(latest);
+    finger.x = p.x;
+    finger.y = p.y;
+    sendTouch(2, 0, latest.timeStamp || e.timeStamp);
   });
 
   function endPointer(e, cancel) {
@@ -2200,9 +2242,13 @@
     if (cancel) {
       sendTouch(3, 0, e.timeStamp);
       fingers.clear();
+      clearTimeout(pinchTimer);
+      pinch = null;
     } else if (fingers.size === 1) {
       sendTouch(1, 0, e.timeStamp);
       fingers.clear();
+      clearTimeout(pinchTimer);
+      pinch = null;
     } else {
       sendTouch(6, [...fingers.keys()].indexOf(e.pointerId), e.timeStamp);
       fingers.delete(e.pointerId);
@@ -2227,13 +2273,13 @@
 
   function pinchStep(e, p) {
     const now = performance.now();
-    if (!pinch) {
+    if (!pinch || !fingers.has(-1) || !fingers.has(-2)) {
       pinch = { cx: p.x, cy: p.y, spread: Math.round(displayW * 0.12), t0: now };
       gestureDownTime = now;
       fingers.clear();
-      fingers.set(-1, { slot: 0, x: p.x - pinch.spread, y: p.y });
+      fingers.set(-1, { slot: 0, x: Math.max(0, p.x - pinch.spread), y: p.y });
       sendTouch(0, 0, now);
-      fingers.set(-2, { slot: 1, x: p.x + pinch.spread, y: p.y });
+      fingers.set(-2, { slot: 1, x: Math.min(displayW - 1, p.x + pinch.spread), y: p.y });
       sendTouch(5, 1, now);
     }
     pinch.spread = Math.max(24, Math.min(Math.round(displayW * 0.45), pinch.spread - e.deltaY * 3));
@@ -2243,9 +2289,11 @@
     clearTimeout(pinchTimer);
     pinchTimer = setTimeout(() => {
       const t = performance.now();
-      sendTouch(6, 1, t);
-      fingers.delete(-2);
-      sendTouch(1, 0, t);
+      if (fingers.has(-2)) {
+        sendTouch(6, 1, t);
+        fingers.delete(-2);
+      }
+      if (fingers.has(-1)) sendTouch(1, 0, t);
       fingers.clear();
       pinch = null;
     }, 140);
@@ -2360,7 +2408,7 @@
     }
   });
   const ANDROID_KEYS = {
-    Enter: 66, Backspace: 67, Delete: 112, Tab: 61, Escape: 111, Space: 62,
+    Enter: 66, NumpadEnter: 66, Backspace: 67, Delete: 112, Tab: 61, Escape: 111, Space: 62,
     ArrowUp: 19, ArrowDown: 20, ArrowLeft: 21, ArrowRight: 22,
     Home: 122, End: 123, PageUp: 92, PageDown: 93, Insert: 124,
     ShiftLeft: 59, ShiftRight: 60, ControlLeft: 113, ControlRight: 114, AltLeft: 57, AltRight: 58
@@ -2377,7 +2425,8 @@
   }
 
   function sendKeyEv(code, down, meta, repeat, channel = inputChannel()) {
-    out.send(JSON.stringify({ type: 'keyev', key: code, down, meta, repeat: repeat || 0 }), channel);
+    if (screenLocked) return;
+    out.send(JSON.stringify({ type: 'keyev', key: code, down, meta, repeat: repeat || 0 }), isChannelOpen(channel) ? channel : inputChannel());
   }
 
   let composing = false, compositionEcho = '', echoTimer = 0;
@@ -2959,7 +3008,10 @@
     name.textContent = task.name;
     const preview = document.createElement('div');
     preview.className = 'task-preview';
-    const icon = task.icon && new Blob([Uint8Array.from(atob(task.icon), c => c.charCodeAt(0))], { type: 'image/png' });
+    let icon = null;
+    if (task.icon) {
+      try { icon = new Blob([Uint8Array.from(atob(task.icon), c => c.charCodeAt(0))], { type: 'image/png' }); } catch (_) {}
+    }
     if (icon) heading.append(taskImage(icon, 'task-icon'));
     if (picture) preview.append(taskImage(picture, 'task-image'));
     else if (icon) preview.append(taskImage(icon, 'task-icon'));
@@ -3180,11 +3232,12 @@
   window.addEventListener('message', e => {
     if (!acceptParentMessage(e)) return;
     if (e.data.type === 'keyboard_inset') { updateKeyboardInset(e.data.bottom); return; }
+    if (e.data.type === 'session_resumed') { pathChanged(); return; }
     if (e.data.type === 'network_changed') { pathChanged(true); return; }
     if (e.data.type === 'route_changed') { relink(); return; }
     if (e.data.type === 'safe_area') { setSafeArea(e.data); return; }
     if (e.data.type === 'native_keyboard_ready') { nativeKeyboard = true; return; }
-    if (e.data.type === 'native_input') { if (nativeKeyboard) onNativeInput(e.data); return; }
+    if (e.data.type === 'native_input') { if (nativeKeyboard && !screenLocked) onNativeInput(e.data); return; }
     if (e.data.type === 'phone_pin') { setServerPin(e.data.pin || ''); return; }
     if (e.data.type === 'language') { applyLang(e.data.lang || '', false); return; }
     if (e.data.type === 'version') {
@@ -3248,7 +3301,10 @@
     screenLocked = true;
     toggleSettings(false);
     closeTasks();
+    cancelActivePointers();
     imeInput.blur();
+    if (nativeKeyboard) tellHost({ type: 'native_keyboard', show: false });
+    suspendSoundOutput();
     $('screen-lock-name').textContent = phoneName ? withModel(phoneName, phoneModel) : words.thisPhoneTitle;
     $('screen-lock-error').textContent = '';
     screenLock.hidden = false;
@@ -3268,11 +3324,12 @@
     if (!ok) { $('screen-lock-error').textContent = words.unlockFailed; return; }
     screenLocked = false;
     screenLock.hidden = true;
+    pathChanged();
     updateStatusBar();
     $('screen')?.focus({ preventScroll: true });
   }
   // Nothing reaches the Android device while locked.
-  for (const type of ['keydown', 'keyup', 'pointerdown', 'wheel', 'paste']) {
+  for (const type of ['keydown', 'keyup', 'pointerdown', 'wheel', 'paste', 'contextmenu', 'auxclick', 'beforeinput', 'input', 'compositionend']) {
     window.addEventListener(type, e => {
       if (!screenLocked || e.target?.closest?.('#screen-lock')) return;
       e.preventDefault();
@@ -3292,6 +3349,7 @@
   const homeWall = $('local-home-wall');
   const appIcons = new Map(); // pkg -> { v, url }
   let localApps = [], localAppsLoaded = false, appsRequest = 0, leaveTimer = 0, wallUrl = '', wallFor = '', loadingWall = '';
+  let homeLaunch = null, homeLaunchId = 0;
   let statusSample = '', wallpaperIsLight = false;
 
   function lightWallpaperBehindStatusBar() {
@@ -3469,9 +3527,26 @@
   });
 
   function launchFromHome(app, button) {
-    if (!inputChannel()) return;
+    if (homeLaunch) return;
+    const id = ++homeLaunchId;
+    if (!out.send(JSON.stringify({ type: 'launch', component: app.component, requestId: id }))) {
+      showNote(words.operationFailed);
+      return;
+    }
     button?.classList.add('launching');
-    out.send(JSON.stringify({ type: 'launch', component: app.component }));
+    const timer = setTimeout(() => {
+      clearHomeLaunch();
+      if (phoneHome && !stopped) showNote(words.operationFailed);
+      out.send(JSON.stringify({ type: 'status' }));
+    }, 10000);
+    homeLaunch = { id, button, timer };
+  }
+
+  function clearHomeLaunch() {
+    if (!homeLaunch) return;
+    clearTimeout(homeLaunch.timer);
+    homeLaunch.button?.classList.remove('launching');
+    homeLaunch = null;
   }
 
   function paintHomeHead() {
@@ -3518,10 +3593,12 @@
 
   function setPhoneHome(visible) {
     phoneHome = visible;
+    if (!visible) clearHomeLaunch();
     if (!visible && localHomeShown) {
       if (localHomeLeaving) return;
       // The phone skipped frames while the desktop was visible. Resume with a new key frame.
       homeVideoGeneration++;
+      lastPaintedPts = -Infinity;
       pendingJpeg = null;
       for (const transport of decoders.keys()) dropDecoder(transport);
       pendingVideoFrame?.frame.close();
@@ -3554,6 +3631,14 @@
     }
   }
 
+  function clearLocalHome() {
+    clearTimeout(leaveTimer);
+    clearHomeLaunch();
+    homeVideoGeneration++;
+    phoneHome = false;
+    finishLeavingHome();
+  }
+
   function updateLocalHome() {
     if (!homeModuleReady || !localHome) return;
     const show = phoneHome && localAppsLoaded && live() && !engineRecovering;
@@ -3565,6 +3650,7 @@
       localHomeShown = true;
       localHome.hidden = false;
       workspace.classList.add('home-active');
+      out.send(JSON.stringify({ type: 'local_home', on: true }), ws);
       homeGrid?.querySelectorAll('.launching').forEach(b => b.classList.remove('launching'));
       paintHomeHead();
       paintHomeWallpaper();
@@ -3685,13 +3771,19 @@
   }
 
   // A mouse press or a completed touch can unlock playback.
-  const startSoundOnGesture = () => { if (live()) ensureSoundGraph(true); };
+  const startSoundOnGesture = () => { if (!screenLocked && (live() || rtc?.ready)) ensureSoundGraph(true); };
   document.addEventListener('pointerdown', e => { if (e.pointerType === 'mouse') startSoundOnGesture(); }, true);
   document.addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') startSoundOnGesture(); }, true);
   document.addEventListener('keydown', startSoundOnGesture, true);
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden && live() && soundStarted) ensureSoundGraph(true);
+    if (!document.hidden && !screenLocked && (live() || rtc?.ready) && soundStarted) ensureSoundGraph(true);
   });
+
+  function suspendSoundOutput() {
+    if (soundCtx && soundCtx.state === 'running' && typeof soundCtx.suspend === 'function') {
+      try { void soundCtx.suspend(); } catch (_) {}
+    }
+  }
 
   function closeSoundDecoder() {
     try { if (soundDecoder && soundDecoder.state !== 'closed') soundDecoder.close(); } catch (_) {}
@@ -3704,6 +3796,7 @@
     lastSoundStream = -1;
     lastSoundSeq = -1;
     try { soundNode?.port.postMessage({ type: 'flush' }); } catch (_) {}
+    suspendSoundOutput();
   }
 
   function soundDecoderFor(streamId) {
@@ -3718,24 +3811,38 @@
             const frames = data.numberOfFrames, ch = data.numberOfChannels;
             if (!frames || !ch) return;
             const left = new Float32Array(frames), right = new Float32Array(frames);
-            const fmt = String(data.format || '');
-            if (fmt === 'f32-planar') {
-              data.copyTo(left, { planeIndex: 0 });
-              if (ch > 1) data.copyTo(right, { planeIndex: 1 }); else right.set(left);
-            } else if (fmt === 's16-planar') {
-              const raw = new Int16Array(frames);
-              data.copyTo(raw, { planeIndex: 0 });
-              for (let i = 0; i < frames; i++) left[i] = raw[i] / 32768;
-              if (ch > 1) { data.copyTo(raw, { planeIndex: 1 }); for (let i = 0; i < frames; i++) right[i] = raw[i] / 32768; }
-              else right.set(left);
-            } else {
-              const f32 = fmt === 'f32';
-              const inter = f32 ? new Float32Array(frames * ch) : new Int16Array(frames * ch);
-              data.copyTo(inter, { planeIndex: 0 });
-              const scale = f32 ? 1 : 1 / 32768;
-              for (let i = 0; i < frames; i++) {
-                left[i] = inter[i * ch] * scale;
-                right[i] = ch > 1 ? inter[i * ch + 1] * scale : left[i];
+            let copied = false;
+            try {
+              data.copyTo(left, { planeIndex: 0, format: 'f32-planar' });
+              if (ch > 1) data.copyTo(right, { planeIndex: 1, format: 'f32-planar' }); else right.set(left);
+              copied = true;
+            } catch (_) {}
+            if (!copied) {
+              const fmt = String(data.format || '');
+              if (fmt === 'f32-planar') {
+                data.copyTo(left, { planeIndex: 0 });
+                if (ch > 1) data.copyTo(right, { planeIndex: 1 }); else right.set(left);
+              } else if (fmt === 's16-planar') {
+                const raw = new Int16Array(frames);
+                data.copyTo(raw, { planeIndex: 0 });
+                for (let i = 0; i < frames; i++) left[i] = raw[i] / 32768;
+                if (ch > 1) { data.copyTo(raw, { planeIndex: 1 }); for (let i = 0; i < frames; i++) right[i] = raw[i] / 32768; }
+                else right.set(left);
+              } else if (fmt === 's32-planar') {
+                const raw = new Int32Array(frames);
+                data.copyTo(raw, { planeIndex: 0 });
+                for (let i = 0; i < frames; i++) left[i] = raw[i] / 2147483648;
+                if (ch > 1) { data.copyTo(raw, { planeIndex: 1 }); for (let i = 0; i < frames; i++) right[i] = raw[i] / 2147483648; }
+                else right.set(left);
+              } else {
+                const f32 = fmt === 'f32', s32 = fmt === 's32', u8 = fmt === 'u8';
+                const inter = f32 ? new Float32Array(frames * ch) : s32 ? new Int32Array(frames * ch) : u8 ? new Uint8Array(frames * ch) : new Int16Array(frames * ch);
+                data.copyTo(inter, { planeIndex: 0 });
+                for (let i = 0; i < frames; i++) {
+                  const l = inter[i * ch], r = ch > 1 ? inter[i * ch + 1] : l;
+                  left[i] = f32 ? l : s32 ? l / 2147483648 : u8 ? (l - 128) / 128 : l / 32768;
+                  right[i] = f32 ? r : s32 ? r / 2147483648 : u8 ? (r - 128) / 128 : r / 32768;
+                }
               }
             }
             soundNode.port.postMessage({ type: 'pcm', left, right, sampleRate: data.sampleRate || 48000 }, [left.buffer, right.buffer]);
@@ -3797,7 +3904,15 @@
     let begun = false;
     const go = () => { if (!begun) { begun = true; begin(); } };
     window.addEventListener('message', e => {
-      if (acceptParentMessage(e) && e.data.type === 'token') { token = e.data.token || ''; go(); }
+      if (!acceptParentMessage(e) || e.data.type !== 'token') return;
+      const received = e.data.token || '';
+      if (!begun) {
+        token = received;
+        go();
+      } else if (received && !token && !pairPanel.hidden) {
+        token = received;
+        openPhone();
+      }
     });
     setTimeout(go, 1500);
   }

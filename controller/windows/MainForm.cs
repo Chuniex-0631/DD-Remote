@@ -3,6 +3,7 @@
 
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -30,9 +31,12 @@ sealed class MainForm : Form
     static readonly Size PlainMinimum = new(300, 380);
 
     readonly WebView2 web = new();
-    Core core = new();
+    readonly Core core = new();
+    readonly string coreDir;
+    readonly string webViewDir;
+    readonly string prefsFile;
+    readonly Prefs prefs;
     Strings strings;
-    Prefs prefs;
     Uri? shellUrl;
     int tunnelPort;
     bool quitting;
@@ -44,9 +48,12 @@ sealed class MainForm : Form
     FormWindowState restoreState;
     Rectangle restoreBounds;
 
-    public MainForm()
+    public MainForm(string dataDir)
     {
-        prefs = Prefs.Load();
+        coreDir = Path.Combine(dataDir, "tailnet");
+        webViewDir = Path.Combine(dataDir, "webview");
+        prefsFile = Path.Combine(dataDir, "window.json");
+        prefs = Prefs.Load(prefsFile);
         strings = Strings.For(prefs.Language);
         Text = strings.AppName;
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
@@ -62,39 +69,55 @@ sealed class MainForm : Form
 
     Size Scale(Size logical) => new((int)Math.Round(logical.Width * DeviceDpi / 96.0), (int)Math.Round(logical.Height * DeviceDpi / 96.0));
 
-    protected override async void OnHandleCreated(EventArgs e)
+    protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
         AddPinMenuItem();
-        await StartWebView();
     }
 
-    async Task StartWebView()
+    protected override async void OnShown(EventArgs e)
     {
+        base.OnShown(e);
+        var envWebViewDir = Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER");
+        var dataDir = string.IsNullOrWhiteSpace(envWebViewDir) ? webViewDir : envWebViewDir.Trim();
         try
         {
-            var dataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DDRemote", "webview");
-            var env = await CoreWebView2Environment.CreateAsync(null, dataDir);
+            Directory.CreateDirectory(dataDir);
+            var env = await CoreWebView2Environment.CreateAsync(null, webViewDir);
+            if (quitting) return;
+            dataDir = env.UserDataFolder;
             await web.EnsureCoreWebView2Async(env);
+            if (quitting) return;
+            ConfigureWebView(web.CoreWebView2);
         }
-        catch (WebView2RuntimeNotFoundException)
+        catch (Exception ex)
         {
-            MessageBox.Show(this, strings.NoWebView, strings.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            if (quitting) return;
+            var message = ex is WebView2RuntimeNotFoundException ? strings.NoWebView : strings.WebViewFailed;
+            MessageBox.Show(this, $"{message}\n\n{strings.WebViewDirectory}: {dataDir}\nHRESULT: 0x{ex.HResult:X8}\n{ex.Message}",
+                strings.AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
             Close();
             return;
         }
-        var cw = web.CoreWebView2;
+        await RunCoreAsync();
+    }
+
+    void ConfigureWebView(CoreWebView2 cw)
+    {
         var settings = cw.Settings;
         settings.AreDevToolsEnabled = false;
         settings.AreDefaultContextMenusEnabled = false;
         settings.IsStatusBarEnabled = false;
         settings.IsZoomControlEnabled = false; // Ctrl + scroll is the phone's pinch
+        settings.IsPinchZoomEnabled = false;
+        settings.IsSwipeNavigationEnabled = false;
         settings.AreBrowserAcceleratorKeysEnabled = false;
         settings.IsGeneralAutofillEnabled = false;
         settings.IsPasswordAutosaveEnabled = false;
         cw.NavigationStarting += OnNavigationStarting;
         cw.FrameNavigationStarting += OnFrameNavigationStarting;
         cw.NewWindowRequested += (_, a) => a.Handled = true;
+        cw.DownloadStarting += (_, a) => a.Cancel = true;
         cw.NavigationCompleted += OnNavigationCompleted;
         cw.WebMessageReceived += OnWebMessage;
         cw.PermissionRequested += (_, args) => {
@@ -105,7 +128,6 @@ sealed class MainForm : Form
         };
         cw.ContainsFullScreenElementChanged += (_, _) => SetFullScreen(cw.ContainsFullScreenElement);
         cw.Profile.PreferredColorScheme = CoreWebView2PreferredColorScheme.Light;
-        StartCore();
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -117,57 +139,67 @@ sealed class MainForm : Form
 
     // ---- core
 
-    void StartCore()
+    async Task RunCoreAsync()
     {
-        core.Stop();
         var executable = Path.Combine(AppContext.BaseDirectory, "ddremote-core.exe");
         if (!File.Exists(executable))
         {
             ShowText(strings.MissingCore);
             return;
         }
-        Directory.CreateDirectory(Core.Directory);
-        core = new Core();
-        core.Event += ev => BeginInvoke(() => OnCoreEvent(ev));
-        // Signing out or restarting ends the core; start it again cleanly.
-        core.Exited += () => BeginInvoke(async () =>
+        var version = AppVersion();
+        var licensesDir = Path.Combine(AppContext.BaseDirectory, "licenses");
+        while (!quitting)
         {
-            if (quitting) return;
+            string? startupError = null;
+            try
+            {
+                Directory.CreateDirectory(coreDir);
+                var (exitCode, stderr) = await core.RunAsync(executable, coreDir, version, licensesDir, ev =>
+                {
+                    if (quitting) return;
+                    switch (Str(ev, "type"))
+                    {
+                        case "shell":
+                            if (Uri.TryCreate(Str(ev, "url"), UriKind.Absolute, out var url) && url.Scheme == "http" && url.Host == "127.0.0.1")
+                            {
+                                shellUrl = url;
+                                ShowShell();
+                            }
+                            break;
+                        case "error":
+                            startupError = Str(ev, "message");
+                            break;
+                    }
+                });
+                if (quitting) return;
+                if (shellUrl == null)
+                {
+                    var reason = string.IsNullOrWhiteSpace(startupError) ? stderr : startupError;
+                    ShowCoreError($"{strings.CoreExitCode}: {exitCode}\n{reason}".TrimEnd());
+                    return;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException)
+            {
+                if (!quitting) ShowCoreError(ex.Message);
+                return;
+            }
+
+            // A running core can exit on sign-out, on request, or after a crash.
+            shellUrl = null;
+            tunnelPort = 0;
             await Task.Delay(500);
-            if (!quitting) StartCore();
-        });
-        try
-        {
-            core.Start(executable, Core.Directory, AppVersion(), Path.Combine(AppContext.BaseDirectory, "licenses"));
-        }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
-        {
-            ShowText(strings.StartCoreFailed);
         }
     }
+
+    void ShowCoreError(string reason) => ShowText($"{strings.StartCoreFailed}\n\n{strings.CoreDirectory}: {coreDir}\n{reason}");
 
     static string AppVersion()
     {
         var v = Assembly.GetExecutingAssembly().GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
         var plus = v.IndexOf('+');
         return plus >= 0 ? v[..plus] : v;
-    }
-
-    void OnCoreEvent(Dictionary<string, JsonElement> ev)
-    {
-        switch (Str(ev, "type"))
-        {
-            case "shell":
-                if (Uri.TryCreate(Str(ev, "url"), UriKind.Absolute, out var url) && url.Scheme == "http" && url.Host == "127.0.0.1")
-                {
-                    shellUrl = url;
-                    ShowShell();
-                }
-                break;
-            case "error":
-                ShowText(Str(ev, "message"));
-                break;
-        }
     }
 
     void ShowShell()
@@ -184,7 +216,7 @@ sealed class MainForm : Form
         showingMessage = true;
         web.CoreWebView2.NavigateToString(
             "<meta name='color-scheme' content='light'>" +
-            "<body style='margin:0;padding:24px;font:14px/1.5 \"Segoe UI\",system-ui,sans-serif;color:#7C8492;background:transparent;display:grid;place-items:center;text-align:center;height:100vh;box-sizing:border-box'><div>" +
+            "<body style='margin:0;padding:24px;font:14px/1.5 \"Segoe UI\",system-ui,sans-serif;color:#7C8492;background:transparent;display:grid;place-items:center;text-align:center;min-height:100vh;box-sizing:border-box'><div style='white-space:pre-wrap;overflow-wrap:anywhere'>" +
             WebUtility.HtmlEncode(message) + "</div></body>");
     }
 
@@ -212,16 +244,23 @@ sealed class MainForm : Form
 
     void OnNavigationCompleted(object? sender, CoreWebView2NavigationCompletedEventArgs e)
     {
+        if (e.IsSuccess || e.WebErrorStatus == CoreWebView2WebErrorStatus.OperationCanceled) return;
         // A phone that went away: back to the list, which says why.
-        if (!e.IsSuccess && !showingMessage && !IsShell(web.CoreWebView2.Source)) ShowShell();
+        if (!showingMessage && web.CoreWebView2 != null && !IsShell(web.CoreWebView2.Source)) ShowShell();
     }
 
     static bool IsAllowedExternal(Uri url)
     {
-        if (url.Scheme != "https") return false;
+        if (!string.Equals(url.Scheme, "https", StringComparison.OrdinalIgnoreCase)) return false;
+        if (!string.IsNullOrEmpty(url.UserInfo) || !url.IsDefaultPort) return false;
         var host = url.Host.ToLowerInvariant();
         if (host == "dd-remote.ybblab.com") return true;
-        if (host == "github.com" && (url.AbsolutePath == "/ybblab/DD-Remote" || url.AbsolutePath.StartsWith("/ybblab/DD-Remote/", StringComparison.Ordinal))) return true;
+        if (host == "github.com")
+        {
+            var raw = url.OriginalString;
+            if (raw.Contains("/..", StringComparison.Ordinal) || raw.Contains("%2e", StringComparison.OrdinalIgnoreCase)) return false;
+            return url.AbsolutePath == "/ybblab/DD-Remote" || url.AbsolutePath.StartsWith("/ybblab/DD-Remote/", StringComparison.Ordinal);
+        }
         return host == "login.tailscale.com" || host.EndsWith(".tailscale.com", StringComparison.Ordinal);
     }
 
@@ -270,14 +309,21 @@ sealed class MainForm : Form
                 break;
             case "open":
                 if (Uri.TryCreate(Str(m, "url"), UriKind.Absolute, out var url) && IsAllowedExternal(url))
-                    Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });
+                {
+                    try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
+                    catch (Exception ex) when (ex is Win32Exception or InvalidOperationException) { }
+                }
                 break;
             case "open_update":
                 OpenUpdate(Str(m, "name"), Str(m, "version"));
                 break;
             case "copy":
                 var text = Str(m, "text");
-                if (text.Length is > 0 and <= 8192) Clipboard.SetText(text);
+                if (text.Length is > 0 and <= 8192)
+                {
+                    try { Clipboard.SetText(text); }
+                    catch (System.Runtime.InteropServices.ExternalException) { }
+                }
                 break;
         }
     }
@@ -285,16 +331,22 @@ sealed class MainForm : Form
     async void OpenUpdate(string name, string version)
     {
         if (!System.Text.RegularExpressions.Regex.IsMatch(version, @"\A[0-9]+\.[0-9]+\.[0-9]+\z") ||
-            name != $"DD-Remote-Controller-{version}-windows-x64.exe") return;
-        var file = Path.Combine(Core.Directory, "updates", name);
+            name != $"DD-Remote-Controller-{version}-windows-x64.exe")
+        {
+            Eval("window.ddUpdateOpened?.('open_failed')");
+            return;
+        }
+        var file = Path.Combine(coreDir, "updates", name);
         if (!File.Exists(file))
         {
             Eval("window.ddUpdateOpened?.('open_failed')");
             return;
         }
         var source = shellUrl;
-        var verified = await Task.Run(() => Native.IsTrustedUpdate(Application.ExecutablePath, file));
-        if (quitting || source != shellUrl || !IsShell(web.CoreWebView2.Source)) return;
+        bool verified;
+        try { verified = await Task.Run(() => Native.IsTrustedUpdate(Application.ExecutablePath, file)); }
+        catch { verified = false; }
+        if (quitting || IsDisposed || web.CoreWebView2 == null || source != shellUrl || !IsShell(web.CoreWebView2.Source)) return;
         if (!verified)
         {
             Eval("window.ddUpdateOpened?.('invalid_publisher')");
@@ -314,7 +366,7 @@ sealed class MainForm : Form
                 return;
             }
         }
-        catch (System.ComponentModel.Win32Exception) { }
+        catch (Exception ex) when (ex is Win32Exception or IOException or InvalidOperationException or ObjectDisposedException) { }
         Eval("window.ddUpdateOpened?.('open_failed')");
     }
 
@@ -349,9 +401,15 @@ sealed class MainForm : Form
 
     async void BackToPhones()
     {
-        // The page goes back to its list itself; loading it again would reopen the last phone.
-        var result = await web.CoreWebView2.ExecuteScriptAsync("window.ddShowPhones ? (window.ddShowPhones(), true) : false");
-        if (result != "true") ShowShell();
+        var cw = web.CoreWebView2;
+        if (quitting || IsDisposed || cw == null) return;
+        try
+        {
+            // The page goes back to its list itself; loading it again would reopen the last phone.
+            var result = await cw.ExecuteScriptAsync("window.ddShowPhones ? (window.ddShowPhones(), true) : false");
+            if (!quitting && !IsDisposed && result != "true") ShowShell();
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException) { }
     }
 
     // ---- keep on top (the window menu and Ctrl+Shift+P)
@@ -459,8 +517,8 @@ sealed class MainForm : Form
     {
         var area = WorkArea;
         var old = Bounds;
-        var x = Math.Min(Math.Max(old.Left + old.Width / 2 - size.Width / 2, area.Left), area.Right - size.Width);
-        var y = Math.Min(Math.Max(old.Top, area.Top), area.Bottom - size.Height);
+        var x = Math.Max(area.Left, Math.Min(old.Left + old.Width / 2 - size.Width / 2, area.Right - size.Width));
+        var y = Math.Max(area.Top, Math.Min(old.Top, area.Bottom - size.Height));
         Bounds = new Rectangle(x, y, size.Width, size.Height);
     }
 
@@ -503,7 +561,8 @@ sealed class MainForm : Form
             FormBorderStyle = FormBorderStyle.Sizable;
             Bounds = restoreBounds;
             WindowState = restoreState;
-            if (screenAspect is double aspect) ResizeToScreen(aspect, ClientSize.Width / aspect);
+            if (restoreState == FormWindowState.Normal && screenAspect is double aspect)
+                ResizeToScreen(aspect, ClientSize.Width / aspect);
         }
     }
 
@@ -520,7 +579,8 @@ sealed class MainForm : Form
                 ok = result == UserConsentVerificationResult.Verified;
             }
         }
-        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or UnauthorizedAccessException or PlatformNotSupportedException or InvalidOperationException) { }
+        if (quitting || IsDisposed || web.CoreWebView2 == null || !IsShell(web.CoreWebView2.Source)) return;
         Eval($"window.ddUnlockResult && window.ddUnlockResult({(ok ? "true" : "false")})");
     }
 
@@ -532,7 +592,7 @@ sealed class MainForm : Form
 
     void ApplyLanguage(string lang, string? pref)
     {
-        if (pref != null) { prefs.Language = pref; prefs.Save(); }
+        if (pref != null) { prefs.Language = pref; prefs.Save(prefsFile); }
         strings = Strings.For(lang);
         Text = strings.AppName;
         UpdatePinMenuItem();
@@ -544,21 +604,19 @@ sealed class Prefs
 {
     public string Language { get; set; } = "";
 
-    static string File => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DDRemote", "window.json");
-
-    public static Prefs Load()
+    public static Prefs Load(string file)
     {
-        try { return JsonSerializer.Deserialize<Prefs>(System.IO.File.ReadAllText(File)) ?? new Prefs(); }
-        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException) { return new Prefs(); }
+        try { return JsonSerializer.Deserialize<Prefs>(File.ReadAllText(file)) ?? new Prefs(); }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { return new Prefs(); }
     }
 
-    public void Save()
+    public void Save(string file)
     {
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(File)!);
-            System.IO.File.WriteAllText(File, JsonSerializer.Serialize(this));
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, JsonSerializer.Serialize(this));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
     }
 }

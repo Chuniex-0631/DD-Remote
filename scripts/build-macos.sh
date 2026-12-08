@@ -15,7 +15,9 @@ rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$root/controller/macos/Info.plist" "$app/Contents/Info.plist"
 # The bundle's version is the release number without any "-dev" suffix, as macOS expects.
+build_num=$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' "$root/controller/android/app/build.gradle.kts" | head -1)
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${version%%-*}" "$app/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${build_num:-1}" "$app/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :DDRemoteVersion string $version" "$app/Contents/Info.plist"
 cp "$root/controller/macos/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 cp -R "$root/controller/macos/en.lproj" "$root/controller/macos/zh-Hans.lproj" "$app/Contents/Resources/"

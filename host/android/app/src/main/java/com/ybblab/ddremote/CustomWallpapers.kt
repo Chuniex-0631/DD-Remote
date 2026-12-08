@@ -53,14 +53,19 @@ class CustomWallpapers(context: Context) {
     @Synchronized fun add(bytes: ByteArray): Added {
         if (list().size >= MAX_COUNT) return Added.Full
         val picture = decodeScaled(bytes, MAX_SIDE) ?: return Added.BadImage
+        var thumb: Bitmap? = null
         return try {
             dir.mkdirs()
             val id = newId()
-            writeJpeg(File(dir, id + THUMB), scaleDown(picture, THUMB_SIDE), 82)
+            thumb = scaleDown(picture, THUMB_SIDE)
+            writeJpeg(File(dir, id + THUMB), thumb, 82)
             writeJpeg(File(dir, id + PICTURE), picture, 88)
             Added.Ok(id)
         } catch (_: Exception) {
             Added.BadImage
+        } finally {
+            if (thumb != null && thumb !== picture) thumb.recycle()
+            picture.recycle()
         }
     }
 
@@ -152,7 +157,9 @@ class CustomWallpapers(context: Context) {
                     inPreferredConfig = Bitmap.Config.ARGB_8888
                 })
             }.getOrNull() ?: return null
-            return scaleDown(decoded, maxSide)
+            val scaled = scaleDown(decoded, maxSide)
+            if (scaled !== decoded) decoded.recycle()
+            return scaled
         }
 
         internal fun scaleDown(bitmap: Bitmap, maxSide: Int): Bitmap {

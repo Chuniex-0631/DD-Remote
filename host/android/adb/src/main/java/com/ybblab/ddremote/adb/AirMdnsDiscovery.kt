@@ -131,12 +131,12 @@ class AirMdnsDiscovery(
                 }
 
                 override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-                    val host = serviceInfo.host?.hostAddress ?: LOCAL_ADB_HOST
-                    if (isLocalMdnsHost(host)) {
+                    val host = serviceInfo.host?.hostAddress
+                    if (host != null && isLocalMdnsHost(host)) {
                         probeLocalEndpointWhenReady(serviceInfo.port)
                     } else {
                         onDiagnostic(
-                            "resolved_non_local service=$serviceType host=$host port=${serviceInfo.port}"
+                            "resolved_non_local service=$serviceType host=${host ?: "null"} port=${serviceInfo.port}"
                         )
                     }
                     synchronized(this@AirMdnsDiscovery) {

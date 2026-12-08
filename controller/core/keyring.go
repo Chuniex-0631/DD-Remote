@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"os"
 	"path/filepath"
 )
 
@@ -67,3 +68,12 @@ func keyAccount(dir string) string {
 }
 
 const keyService = "DD-Remote"
+
+func hasSealedState(dir string) bool {
+	for _, name := range []string{"tailnet-state.sealed", "tokens.sealed", "accountless.sealed"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			return true
+		}
+	}
+	return false
+}

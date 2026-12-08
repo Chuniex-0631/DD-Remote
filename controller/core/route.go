@@ -81,13 +81,14 @@ func (ps *proxySet) reroute(ctx context.Context, address string) (string, bool) 
 		}
 		return rank(a) - rank(b)
 	})
-	type candidate struct {
-		target *url.URL
-		match  chan bool
+	type probeResult struct {
+		index int
+		ok    bool
 	}
-	var candidates []candidate
+	results := make(chan probeResult, len(phones))
+	var targets []*url.URL
 	for _, phone := range phones {
-		if !phone.Online {
+		if !phone.Online && phone.Route != "accountless" {
 			continue
 		}
 		if accountlessPrefix.Contains(anchor) && phone.Route != "lan" {
@@ -100,28 +101,68 @@ func (ps *proxySet) reroute(ctx context.Context, address string) (string, bool) 
 		if err != nil {
 			continue
 		}
-		result := make(chan bool, 1)
-		candidates = append(candidates, candidate{target, result})
-		go func() {
-			ctx, cancel := context.WithTimeout(ctx, 1600*time.Millisecond)
-			defer cancel()
-			pin, err := ps.probeKey(ctx, phone.IP)
-			result <- err == nil && pin == expected
-		}()
-		if len(candidates) == 12 {
+		idx := len(targets)
+		targets = append(targets, target)
+		go func(i int, ip string) {
+			pctx, pcancel := context.WithTimeout(ctx, 1600*time.Millisecond)
+			defer pcancel()
+			pin, err := ps.probeKey(pctx, ip)
+			results <- probeResult{index: i, ok: err == nil && pin == expected}
+		}(idx, phone.IP)
+		if len(targets) == 12 {
 			break
 		}
 	}
-	for _, attempt := range candidates {
+	// Pick the highest-ranked candidate that responds. If a lower-ranked route (e.g., Tailscale) is already ready
+	// while a higher-ranked route (e.g., a blackholed LAN IP) has not answered, wait only a brief grace window
+	// before switching to the ready route instead of stalling for the full 1600ms timeout.
+	done := make([]bool, len(targets))
+	ok := make([]bool, len(targets))
+	remaining := len(targets)
+	bestOK := -1
+	var grace <-chan time.Time
+	var graceTimer *time.Timer
+	defer func() {
+		if graceTimer != nil {
+			graceTimer.Stop()
+		}
+	}()
+	for remaining > 0 {
+		// Check whether every candidate ranked ahead of bestOK has already finished.
+		if bestOK >= 0 {
+			higherPending := false
+			for i := 0; i < bestOK; i++ {
+				if !done[i] {
+					higherPending = true
+					break
+				}
+			}
+			if !higherPending {
+				return ps.setRoute(anchor, p, targets[bestOK])
+			}
+			if graceTimer == nil {
+				graceTimer = time.NewTimer(400 * time.Millisecond)
+				grace = graceTimer.C
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return "", false
-		case ok := <-attempt.match:
-			if !ok {
-				continue
+		case <-grace:
+			if bestOK >= 0 {
+				return ps.setRoute(anchor, p, targets[bestOK])
+			}
+		case r := <-results:
+			remaining--
+			done[r.index] = true
+			ok[r.index] = r.ok
+			if r.ok && (bestOK < 0 || r.index < bestOK) {
+				bestOK = r.index
 			}
 		}
-		return ps.setRoute(anchor, p, attempt.target)
+	}
+	if bestOK >= 0 {
+		return ps.setRoute(anchor, p, targets[bestOK])
 	}
 	if accountlessPrefix.Contains(anchor) {
 		_, target, err := phoneTarget(address)

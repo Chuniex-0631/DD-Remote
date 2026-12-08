@@ -14,8 +14,9 @@ android {
     defaultConfig {
         applicationId = "com.ybblab.ddremote.controller"
         minSdk = 26
+        resourceConfigurations += listOf("en", "zh")
         targetSdk = 35
-        versionCode = 3
+        versionCode = 4
         // One version for every platform, kept in the repository's VERSION file.
         versionName = File(repo, "VERSION").readText().trim()
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
@@ -27,6 +28,8 @@ android {
             storePassword = System.getenv("DDREMOTE_KEYSTORE_PASSWORD")
             keyAlias = System.getenv("DDREMOTE_KEY_ALIAS")
             keyPassword = System.getenv("DDREMOTE_KEY_PASSWORD")
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
     buildTypes {

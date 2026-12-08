@@ -136,26 +136,50 @@ final class SurfaceTee implements AutoCloseable {
         h264Height = h;
     }
 
-    void setH264Target(Surface surface) {
-        if (closed) return;
-        handler.post(() -> {
-            if (closed) return;
-            if (h264EglSurface != EGL14.EGL_NO_SURFACE) {
-                EGL14.eglDestroySurface(eglDisplay, h264EglSurface);
-                h264EglSurface = EGL14.EGL_NO_SURFACE;
-            }
-            h264Surface = surface;
-            h264Active = surface != null && surface.isValid();
-            if (h264Active) {
-                h264EglSurface = EGL14.eglCreateWindowSurface(eglDisplay, eglConfig, surface, new int[]{EGL14.EGL_NONE}, 0);
-                if (h264EglSurface == EGL14.EGL_NO_SURFACE) {
-                    h264Active = false;
+    boolean setH264Target(Surface surface) {
+        if (closed) return false;
+        CountDownLatch latch = new CountDownLatch(1);
+        boolean[] ok = new boolean[]{surface == null};
+        boolean posted = handler.post(() -> {
+            try {
+                if (closed) return;
+                // Always switch away from h264EglSurface before destroying it so EGL never destroys the current surface.
+                EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext);
+                if (h264EglSurface != EGL14.EGL_NO_SURFACE) {
+                    EGL14.eglDestroySurface(eglDisplay, h264EglSurface);
+                    h264EglSurface = EGL14.EGL_NO_SURFACE;
                 }
-            }
-            if (h264Active) {
-                renderToSurface(h264EglSurface, System.nanoTime());
+                h264Surface = surface;
+                h264Active = surface != null && surface.isValid();
+                if (h264Active) {
+                    h264EglSurface = EGL14.eglCreateWindowSurface(eglDisplay, eglConfig, surface, new int[]{EGL14.EGL_NONE}, 0);
+                    if (h264EglSurface == EGL14.EGL_NO_SURFACE) {
+                        Log.w(TAG, "eglCreateWindowSurface for H.264 failed: 0x" + Integer.toHexString(EGL14.eglGetError()));
+                        h264Active = false;
+                        h264Surface = null;
+                        ok[0] = false;
+                    } else {
+                        ok[0] = true;
+                        renderToSurface(h264EglSurface, System.nanoTime());
+                    }
+                } else {
+                    ok[0] = surface == null;
+                }
+            } finally {
+                latch.countDown();
             }
         });
+        if (!posted) return false;
+        try {
+            if (!latch.await(1500L, TimeUnit.MILLISECONDS)) {
+                Log.w(TAG, "Timed out waiting for setH264Target");
+                return false;
+            }
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+        return ok[0];
     }
 
     void setJpegContinuous(boolean enabled) {
@@ -235,12 +259,14 @@ final class SurfaceTee implements AutoCloseable {
         int[] attribs = recordable
                 ? new int[]{
                         EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+                        EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT | EGL14.EGL_PBUFFER_BIT,
                         EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
                         EGL_RECORDABLE_ANDROID, 1,
                         EGL14.EGL_NONE
                 }
                 : new int[]{
                         EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8, EGL14.EGL_ALPHA_SIZE, 8,
+                        EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT | EGL14.EGL_PBUFFER_BIT,
                         EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
                         EGL14.EGL_NONE
                 };
@@ -318,11 +344,15 @@ final class SurfaceTee implements AutoCloseable {
     }
 
     private void renderToSurface(EGLSurface target, long ptsNs) {
-        if (!textureAllowed || !allowedContent.getAsBoolean()) {
+        if (!allowedContent.getAsBoolean()) {
             textureAllowed = false;
             return;
         }
-        if (!EGL14.eglMakeCurrent(eglDisplay, target, target, eglContext)) return;
+        textureAllowed = true;
+        if (!EGL14.eglMakeCurrent(eglDisplay, target, target, eglContext)) {
+            Log.w(TAG, "eglMakeCurrent failed: 0x" + Integer.toHexString(EGL14.eglGetError()));
+            return;
+        }
         boolean toEncoder = target == h264EglSurface && h264Width > 0;
         GLES20.glViewport(0, 0, toEncoder ? h264Width : width, toEncoder ? h264Height : height);
         GLES20.glUseProgram(program);
@@ -346,7 +376,9 @@ final class SurfaceTee implements AutoCloseable {
             ptsNs = lastH264PresentationUs * 1_000L;
         }
         EGLExt.eglPresentationTimeANDROID(eglDisplay, target, ptsNs);
-        EGL14.eglSwapBuffers(eglDisplay, target);
+        if (!EGL14.eglSwapBuffers(eglDisplay, target)) {
+            Log.w(TAG, "eglSwapBuffers failed: 0x" + Integer.toHexString(EGL14.eglGetError()));
+        }
     }
 
     private static int createProgram(String vs, String fs) {

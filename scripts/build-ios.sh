@@ -15,8 +15,8 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 version=$(tr -d '[:space:]' < "$root/VERSION")
 kind=${1:-simulator}
 case "$kind" in
-  simulator) sdk=iphonesimulator; slice=ios-arm64_x86_64-simulator; target=$(uname -m)-apple-ios16.0-simulator ;;
-  device) sdk=iphoneos; slice=ios-arm64; target=arm64-apple-ios16.0 ;;
+  simulator) sdk=iphonesimulator; slice=ios-arm64_x86_64-simulator; target=$(uname -m)-apple-ios16.0-simulator; gomobile_target=iossimulator; platform_name=iPhoneSimulator ;;
+  device) sdk=iphoneos; slice=ios-arm64; target=arm64-apple-ios16.0; gomobile_target=ios; platform_name=iPhoneOS ;;
   *) echo "usage: $0 [simulator|device]" >&2; exit 2 ;;
 esac
 src="$root/controller/ios/DDRemote"
@@ -27,7 +27,7 @@ app="$root/build/ios/$kind/DD-Remote.app"
 cp "$root/design/ui.css" "$root/controller/core/shell/"; cp "$root/design/logo-controller.svg" "$root/controller/core/shell/logo.svg"
 mkdir -p "$root/build/ios-core"
 (cd "$root/controller/core/mobile" &&
-  gomobile bind -target=ios,iossimulator -iosversion 16.0 -trimpath -ldflags "-s -w" -o "$core" .)
+  gomobile bind -target="$gomobile_target" -iosversion 16.0 -trimpath -ldflags "-s -w" -o "$core" .)
 
 rm -rf "$app"
 mkdir -p "$app/licenses"
@@ -52,12 +52,17 @@ xcrun -sdk "$sdk" swiftc -swift-version 5 -O -target "$target" -parse-as-library
   -framework SystemConfiguration -framework Network -lresolv \
   $link "$src/DDRemote.swift" -o "$app/DDRemote"
 cp "$src/Info.plist" "$app/Info.plist"
+build_num=$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' "$root/controller/android/app/build.gradle.kts" | head -1)
 /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${version%%-*}" "$app/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${build_num:-1}" "$app/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleSupportedPlatforms:0 $platform_name" "$app/Info.plist"
 /usr/libexec/PlistBuddy -c "Add :DDRemoteVersion string $version" "$app/Info.plist"
 cp -R "$src/en.lproj" "$src/zh-Hans.lproj" "$app/"
 xcrun actool "$src/Assets.xcassets" --compile "$app" --platform "$sdk" --minimum-deployment-target 16.0 \
   --app-icon AppIcon --target-device iphone --target-device ipad --output-partial-info-plist "$root/build/ios/$kind/icon.plist" >/dev/null
-/usr/libexec/PlistBuddy -c "Merge $root/build/ios/$kind/icon.plist" "$app/Info.plist" 2>/dev/null || true
+if [ -s "$root/build/ios/$kind/icon.plist" ]; then
+  /usr/libexec/PlistBuddy -c "Merge $root/build/ios/$kind/icon.plist" "$app/Info.plist"
+fi
 # Licences for what the app ships: ours and the core's Go modules.
 cp "$root/LICENSE" "$root/NOTICE" "$root/controller/core/mobile/THIRD_PARTY_LICENSES.txt" "$app/licenses/"
 

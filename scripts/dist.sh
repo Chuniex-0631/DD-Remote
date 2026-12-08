@@ -68,39 +68,50 @@ linux() {
   tar -C "$root/build/linux" -czf "$out/DD-Remote-Controller-$version-linux-$arch.tar.gz" DD-Remote
 }
 
-macos() {
+macos() (
   "$root/scripts/build-macos.sh"
   stage=$(mktemp -d)
+  trap 'rm -rf "$stage"' EXIT
   cp -R "$root/build/macos/DD-Remote.app" "$stage/"
+  app="$stage/DD-Remote.app"
+  if [ -n "${DDREMOTE_MACOS_IDENTITY:-}" ] && [ "${DDREMOTE_MACOS_IDENTITY:-}" != ybblab ]; then
+    : "${DDREMOTE_MACOS_NOTARY_KEY:?Set the Apple notary API key file}"
+    : "${DDREMOTE_MACOS_NOTARY_KEY_ID:?Set the Apple notary API key ID}"
+    : "${DDREMOTE_MACOS_NOTARY_ISSUER:?Set the Apple notary API issuer ID}"
+    # Notarize and staple the .app bundle before creating the DMG so offline Gatekeeper passes after install.
+    app_zip="$stage/DD-Remote-app.zip"
+    ditto -c -k --keepParent "$app" "$app_zip"
+    xcrun notarytool submit "$app_zip" --wait --key "$DDREMOTE_MACOS_NOTARY_KEY" \
+      --key-id "$DDREMOTE_MACOS_NOTARY_KEY_ID" --issuer "$DDREMOTE_MACOS_NOTARY_ISSUER"
+    rm -f "$app_zip"
+    xcrun stapler staple "$app"
+    xcrun stapler validate "$app"
+  fi
   ln -s /Applications "$stage/Applications"
   rm -f "$out/DD-Remote-Controller-$version-macos-universal.dmg"
   image="$out/DD-Remote-Controller-$version-macos-universal.dmg"
   hdiutil create -quiet -volname "DD-Remote" -srcfolder "$stage" -format UDZO "$image"
-  rm -rf "$stage"
   if [ "${DDREMOTE_MACOS_IDENTITY:-}" = ybblab ]; then
     codesign --timestamp=none --sign "$DDREMOTE_MACOS_IDENTITY" "$image"
     codesign --verify --strict "$image"
   elif [ -n "${DDREMOTE_MACOS_IDENTITY:-}" ]; then
-    : "${DDREMOTE_MACOS_NOTARY_KEY:?Set the Apple notary API key file}"
-    : "${DDREMOTE_MACOS_NOTARY_KEY_ID:?Set the Apple notary API key ID}"
-    : "${DDREMOTE_MACOS_NOTARY_ISSUER:?Set the Apple notary API issuer ID}"
     codesign --timestamp --sign "$DDREMOTE_MACOS_IDENTITY" "$image"
     xcrun notarytool submit "$image" --wait --key "$DDREMOTE_MACOS_NOTARY_KEY" \
       --key-id "$DDREMOTE_MACOS_NOTARY_KEY_ID" --issuer "$DDREMOTE_MACOS_NOTARY_ISSUER"
     xcrun stapler staple "$image"
     xcrun stapler validate "$image"
   fi
-}
+)
 
-ios() {
+ios() (
   DDREMOTE_IOS_IDENTITY= DDREMOTE_IOS_PROFILE= "$root/scripts/build-ios.sh" device
   stage=$(mktemp -d)
+  trap 'rm -rf "$stage"' EXIT
   mkdir "$stage/Payload"
   cp -R "$root/build/ios/device/DD-Remote.app" "$stage/Payload/"
   rm -f "$out/DD-Remote-Controller-$version-ios.ipa"
   (cd "$stage" && zip -qr -X "$out/DD-Remote-Controller-$version-ios.ipa" Payload)
-  rm -rf "$stage"
-}
+)
 
 case "$what" in
   android) android ;;
@@ -116,7 +127,18 @@ case "$what" in
   *) echo "usage: $0 [android|android-controller|macos|ios|windows|linux|all]" >&2; exit 2 ;;
 esac
 
-(cd "$out" && find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name release.json -exec basename {} \; | sort | xargs shasum -a 256 > SHA256SUMS)
+(cd "$out" && {
+  files=$(find . -maxdepth 1 -type f ! -name SHA256SUMS ! -name release.json -exec basename {} \; | sort)
+  if [ -n "$files" ]; then
+    if command -v shasum >/dev/null 2>&1; then
+      printf '%s\n' "$files" | xargs shasum -a 256 > SHA256SUMS
+    else
+      printf '%s\n' "$files" | xargs sha256sum > SHA256SUMS
+    fi
+  else
+    : > SHA256SUMS
+  fi
+})
 case "$version" in
   *-dev) ;;
   *)

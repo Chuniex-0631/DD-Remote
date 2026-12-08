@@ -83,6 +83,7 @@ func openSealedStore(path string, key []byte) (*sealedStore, error) {
 	default:
 		if plain, err := box.open(data); err == nil {
 			_ = json.Unmarshal(plain, &s.state)
+			clear(plain)
 		}
 	}
 	return s, nil
@@ -103,6 +104,7 @@ func (s *sealedStore) ReadState(id ipn.StateKey) ([]byte, error) {
 func (s *sealedStore) WriteState(id ipn.StateKey, bs []byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	prev, had := s.state[id]
 	if bs == nil {
 		delete(s.state, id)
 	} else {
@@ -110,9 +112,24 @@ func (s *sealedStore) WriteState(id ipn.StateKey, bs []byte) error {
 	}
 	plain, err := json.Marshal(s.state)
 	if err != nil {
+		if had {
+			s.state[id] = prev
+		} else {
+			delete(s.state, id)
+		}
 		return err
 	}
-	return writeFileAtomic(s.path, s.box.seal(plain), 0o600)
+	sealed := s.box.seal(plain)
+	clear(plain)
+	if err := writeFileAtomic(s.path, sealed, 0o600); err != nil {
+		if had {
+			s.state[id] = prev
+		} else {
+			delete(s.state, id)
+		}
+		return err
+	}
+	return nil
 }
 
 func writeFileAtomic(path string, data []byte, perm os.FileMode) error {

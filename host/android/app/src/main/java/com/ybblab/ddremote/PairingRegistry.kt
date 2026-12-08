@@ -187,9 +187,12 @@ class PairingRegistry(
         return devices
     }
 
+    private var cachedDevices: List<TrustedDevice>? = null
+
     private fun readDevices(): List<TrustedDevice> {
+        cachedDevices?.let { return it }
         val raw = loadRaw().trim()
-        if (raw.isEmpty()) return emptyList()
+        if (raw.isEmpty()) return emptyList<TrustedDevice>().also { cachedDevices = it }
         return runCatching {
             val array = JSONArray(raw)
             buildList(array.length()) {
@@ -216,7 +219,7 @@ class PairingRegistry(
                     }
                 }
             }
-        }.getOrDefault(emptyList())
+        }.getOrDefault(emptyList()).also { cachedDevices = it }
     }
 
     /**
@@ -244,6 +247,7 @@ class PairingRegistry(
             )
         }
         saveRaw(array.toString())
+        cachedDevices = devices
     }
 
     private fun randomValue(bytes: Int): String = ByteArray(bytes).also(random::nextBytes).let {

@@ -53,6 +53,12 @@ class DdAudioPlayerProcessor extends AudioWorkletProcessor {
     this.lastR = 0;
     this.fadeRemaining = 0;
     this.fadeLen = Math.max(64, Math.round(this.outRate * 0.005));
+    this.resamplePos = 0;
+    this.prevInL = 0;
+    this.prevInR = 0;
+    this.hasPrevIn = false;
+    this.scratchL = new Float32Array(1024);
+    this.scratchR = new Float32Array(1024);
 
     this.port.onmessage = event => {
       const msg = event.data;
@@ -68,6 +74,10 @@ class DdAudioPlayerProcessor extends AudioWorkletProcessor {
         this.primed = false;
         this.lastL = 0;
         this.lastR = 0;
+        this.resamplePos = 0;
+        this.prevInL = 0;
+        this.prevInR = 0;
+        this.hasPrevIn = false;
       }
     };
   }
@@ -75,8 +85,12 @@ class DdAudioPlayerProcessor extends AudioWorkletProcessor {
   decodeAndPushAdpcm(packet, inRate) {
     if (packet.length < 8) return;
     const pairs = 1 + (packet.length - 8);
-    const left = new Float32Array(pairs);
-    const right = new Float32Array(pairs);
+    if (this.scratchL.length < pairs) {
+      this.scratchL = new Float32Array(pairs);
+      this.scratchR = new Float32Array(pairs);
+    }
+    const left = this.scratchL.subarray(0, pairs);
+    const right = this.scratchR.subarray(0, pairs);
 
     let lPred = (packet[0] | (packet[1] << 8));
     if (lPred & 0x8000) lPred -= 0x10000;
@@ -110,35 +124,55 @@ class DdAudioPlayerProcessor extends AudioWorkletProcessor {
     if (!count) return;
     const r = right || left;
     const cap = this.capacity;
+    let pushed = 0;
 
     if (inRate === this.outRate) {
+      this.resamplePos = 0;
+      this.hasPrevIn = false;
       for (let i = 0; i < count; i++) {
         this.ringL[this.writePos] = left[i];
         this.ringR[this.writePos] = r[i];
         this.writePos = (this.writePos + 1) % cap;
       }
-      this.available = Math.min(cap, this.available + count);
+      pushed = count;
     } else {
       const ratio = inRate / this.outRate;
-      const outCount = Math.max(1, Math.round(count / ratio));
-      for (let i = 0; i < outCount; i++) {
-        const pos = i * ratio;
+      let pos = this.resamplePos;
+      if (!this.hasPrevIn) {
+        this.prevInL = left[0];
+        this.prevInR = r[0];
+        this.hasPrevIn = true;
+      }
+      while (pos < count) {
         const idx = Math.floor(pos);
         const frac = pos - idx;
-        const next = idx + 1 < count ? idx + 1 : idx;
-        const lv = left[idx] + (left[next] - left[idx]) * frac;
-        const rv = r[idx] + (r[next] - r[idx]) * frac;
-        this.ringL[this.writePos] = lv;
-        this.ringR[this.writePos] = rv;
+        const l0 = idx === 0 ? this.prevInL : left[idx - 1];
+        const r0 = idx === 0 ? this.prevInR : r[idx - 1];
+        const l1 = left[idx];
+        const r1 = r[idx];
+        this.ringL[this.writePos] = l0 + (l1 - l0) * frac;
+        this.ringR[this.writePos] = r0 + (r1 - r0) * frac;
         this.writePos = (this.writePos + 1) % cap;
+        pushed++;
+        pos += ratio;
       }
-      this.available = Math.min(cap, this.available + outCount);
+      this.resamplePos = pos - count;
+      this.prevInL = left[count - 1];
+      this.prevInR = r[count - 1];
     }
 
-    if (this.available > this.maxFill) {
-      const drop = this.available - this.trimTo;
-      this.readPos = (this.readPos + drop) % cap;
-      this.available -= drop;
+    if (this.available + pushed >= cap) {
+      // Re-anchor readPos to the newest samples when the ring buffer wraps completely.
+      this.available = Math.min(cap, this.trimTo);
+      this.readPos = (this.writePos - this.available + cap) % cap;
+      this.fadeRemaining = this.fadeLen;
+    } else {
+      this.available += pushed;
+      if (this.available > this.maxFill) {
+        this.available = this.trimTo;
+        this.readPos = (this.writePos - this.available + cap) % cap;
+        this.fadeRemaining = this.fadeLen;
+      }
     }
     if (!this.primed && this.available >= this.preFill) {
       this.primed = true;

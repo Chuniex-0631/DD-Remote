@@ -55,6 +55,7 @@ public final class EngineMain {
     private static FileChannel leaseChannel;
     private static FileLock lease;
     private static FileObserver watcher;
+    private static volatile boolean appDebuggable;
 
     public static void main(String[] args) throws Exception {
         if (Process.myUid() != 2000 || args.length != 1) {
@@ -62,6 +63,11 @@ public final class EngineMain {
         }
         int appUid = Integer.parseInt(args[0]);
         DIRECTORY.mkdirs();
+        android.system.StructStat dirStat = android.system.Os.lstat(DIRECTORY.getAbsolutePath());
+        if (!android.system.OsConstants.S_ISDIR(dirStat.st_mode) || dirStat.st_uid != 2000) {
+            throw new SecurityException("invalid engine directory");
+        }
+        android.system.Os.chmod(DIRECTORY.getAbsolutePath(), 0700);
         leaseChannel = FileChannel.open(new File(DIRECTORY, "engine.lock").toPath(),
                 StandardOpenOption.CREATE, StandardOpenOption.WRITE);
         lease = leaseChannel.tryLock();
@@ -81,9 +87,10 @@ public final class EngineMain {
         Context context = controller.resolveContext();
         PackageInfo installed = context.getPackageManager().getPackageInfo(PACKAGE, 0);
         if (installed.applicationInfo == null || installed.applicationInfo.uid != appUid ||
-                !System.getProperty("java.class.path", "").contains(installed.applicationInfo.sourceDir)) {
+                !installed.applicationInfo.sourceDir.equals(System.getProperty("java.class.path", ""))) {
             throw new SecurityException("application identity changed");
         }
+        appDebuggable = (installed.applicationInfo.flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0;
         String source = installed.applicationInfo.sourceDir;
         long updated = installed.lastUpdateTime;
         Handler handler = new Handler(Looper.getMainLooper());
@@ -137,6 +144,13 @@ public final class EngineMain {
                     }
                 });
         appAccess.start(context);
+        binder.onCleanup = () -> {
+            try { appAccess.stop(); } catch (Throwable ignored) {}
+            try { sensitiveUse.stop(); } catch (Throwable ignored) {}
+            try { if (watcher != null) watcher.stopWatching(); } catch (Throwable ignored) {}
+            try { if (lease != null) lease.release(); } catch (Throwable ignored) {}
+            try { if (leaseChannel != null) leaseChannel.close(); } catch (Throwable ignored) {}
+        };
         controller.setFrameListener(new VirtualDisplayController.FrameListener() {
             @Override
             public void onFrame(long frameAtMs, byte[] jpeg) {
@@ -245,6 +259,7 @@ public final class EngineMain {
         private volatile IRemoteTextInput textInput;
         volatile boolean waitingForKey;
         Runnable offer;
+        Runnable onCleanup;
         IBinder owner;
         IBinder.DeathRecipient death;
 
@@ -279,6 +294,9 @@ public final class EngineMain {
             try {
                 target.onH264(streamId, ptsUs, flags, data);
                 waitingForKey = false;
+            } catch (android.os.TransactionTooLargeException tooLarge) {
+                waitingForKey = true;
+                handler.post(controller::onH264DeliveryTooLarge);
             } catch (android.os.RemoteException ignored) {
                 if (!waitingForKey) handler.post(controller::requestKeyFrame);
                 waitingForKey = true;
@@ -358,7 +376,7 @@ public final class EngineMain {
                 Bundle result = new Bundle();
                 result.putString("json", reply.json.toString());
                 if (reply.payload != null) result.putByteArray("payload", reply.payload);
-                if (!running) handler.postDelayed(this::shutdown, 200L);
+                if (!running) handler.postDelayed(() -> shutdown(0), 200L);
                 return result;
             } catch (Throwable error) {
                 Bundle result = new Bundle();
@@ -374,12 +392,17 @@ public final class EngineMain {
         }
 
         void shutdown() {
+            shutdown(1);
+        }
+
+        void shutdown(int exitCode) {
             running = false;
             audio.close();
             controller.shutdown();
-            // The main looper of this process cannot be quit; exit non-zero so the supervisor restarts the
-            // engine from the installed APK, or stops if that APK is gone.
-            System.exit(1);
+            Runnable cleanup = onCleanup;
+            if (cleanup != null) cleanup.run();
+            // Exit 0 on intentional stop so the supervisor stops cleanly; exit non-zero on APK change so it restarts.
+            System.exit(exitCode);
         }
     }
 
@@ -545,7 +568,7 @@ public final class EngineMain {
                 if (component == null
                         || !component.getPackageName().matches("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)+")
                         || !component.getClassName().matches("[A-Za-z0-9_.$]+")
-                        || (PACKAGE.equals(component.getPackageName()) && !component.getClassName().endsWith(".TestActivity"))) {
+                        || (PACKAGE.equals(component.getPackageName()) && (!appDebuggable || !component.getClassName().endsWith(".TestActivity")))) {
                     throw new IllegalArgumentException("invalid activity");
                 }
                 boolean ok = controller.launchActivity(component);

@@ -161,6 +161,7 @@ class PairingTileService : TileService() {
         }
         dialog.setOnDismissListener {
             watchJob.cancel()
+            if (!pairing.isPreviouslyPaired) pairing.stopInAppPairing()
             if (panel === dialog) {
                 panel = null
             }

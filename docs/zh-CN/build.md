@@ -19,8 +19,14 @@
 
 Android 构建使用 Gradle Wrapper。请配置 `ANDROID_HOME`，或在 Android 工程中使用本机的 `local.properties` 指向 SDK。安卓 APK 位于对应模块的 `app/build/outputs/apk/`，其他本地控制端产物位于 `build/`。
 
+新版 Android 被控端和控制端 APK 提供 `arm64-v8a` 和 `x86_64`。仅支持 32 位应用的 Android 系统无法安装或升级到这些 APK。
+
 ```sh
 (cd controller/core && go vet ./...)
 ```
 
 GitHub Actions 根据公开版本标签运行 `scripts/dist.sh`，生成正式安装包。安装包和校验值从 [GitHub Releases](https://github.com/ybblab/DD-Remote/releases) 下载。iOS IPA 需要[自签](ios-install.md)。
+
+### 手动更新桌面控制端
+
+macOS `0.2.0` 自签版需要手动更新。如果 macOS 或 Windows 控制端无法在应用内验证安装包的发布者，请从 [GitHub Releases](https://github.com/ybblab/DD-Remote/releases) 下载对应系统的安装包，并用同一版本的 `SHA256SUMS` 核对文件。关闭 DD远程 后，macOS 用户可打开 DMG 并将应用拖入「应用程序」替换旧版，Windows 用户可运行下载的安装程序覆盖安装。

@@ -22,9 +22,9 @@ class SealedKeys(context: Context) {
 
     fun load(account: String): ByteArray? {
         val stored = prefs.getString(account, null) ?: return null
-        val raw = Base64.decode(stored, Base64.NO_WRAP)
-        if (raw.size <= IV) return null
         return runCatching {
+            val raw = Base64.decode(stored, Base64.NO_WRAP)
+            if (raw.size <= IV) return null
             Cipher.getInstance(TRANSFORM).run {
                 init(Cipher.DECRYPT_MODE, wrapKey(), GCMParameterSpec(128, raw, 0, IV))
                 doFinal(raw, IV, raw.size - IV)

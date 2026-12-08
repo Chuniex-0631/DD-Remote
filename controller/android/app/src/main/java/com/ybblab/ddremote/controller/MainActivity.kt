@@ -10,6 +10,7 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.ImageDecoder
 import android.net.Uri
@@ -21,6 +22,8 @@ import android.util.Base64
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.WindowManager
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -49,7 +52,9 @@ import com.ybblab.ddremote.update.stableReleaseVersion
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.net.URI
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 /**
  * The Android window around the shared core and pages, the counterpart of controller/macos: it starts the core
@@ -69,6 +74,8 @@ class MainActivity : AppCompatActivity() {
     private var listening = false
     private var showingMessage = false
     private var fullScreenView: View? = null
+    private var fullScreenCallback: WebChromeClient.CustomViewCallback? = null
+    private var lanDiscovery: LanDiscovery? = null
     private var remoteKeyboard = false
     private var keyboardInset = 0
     private var edgeToEdge = false
@@ -85,6 +92,11 @@ class MainActivity : AppCompatActivity() {
         web = try {
             WebView(this)
         } catch (e: Exception) { // no usable WebView on this device
+            setContentView(FrameLayout(this))
+            android.app.AlertDialog.Builder(this).setMessage(R.string.no_webview).setOnDismissListener { finish() }.show()
+            return
+        }
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             setContentView(FrameLayout(this))
             android.app.AlertDialog.Builder(this).setMessage(R.string.no_webview).setOnDismissListener { finish() }.show()
             return
@@ -138,6 +150,7 @@ class MainActivity : AppCompatActivity() {
             override fun handleOnBackPressed() {
                 if (fullScreenView != null) { web.webChromeClient?.onHideCustomView(); return }
                 web.evaluateJavascript("window.ddBack ? window.ddBack() : false") { handled ->
+                    if (isDestroyed || isFinishing) return@evaluateJavascript
                     if (handled != "true") { isEnabled = false; onBackPressedDispatcher.onBackPressed(); isEnabled = true }
                 }
             }
@@ -148,14 +161,20 @@ class MainActivity : AppCompatActivity() {
 
 
     override fun onDestroy() {
-        lanDiscovery.stop()
+        lanDiscovery?.stop()
+        lanDiscovery = null
         cameraRequest?.deny()
         cameraRequest = null
         if (::network.isInitialized) network.stop()
-        if (isFinishing) worker.execute { Ddcore.stop() }
+        if (isFinishing) runWorker { Ddcore.stop() }
         worker.shutdown()
         if (::web.isInitialized) web.destroy()
         super.onDestroy()
+    }
+
+    private fun runWorker(task: () -> Unit) {
+        if (worker.isShutdown) return
+        try { worker.execute(task) } catch (_: RejectedExecutionException) {}
     }
 
     // ---- core
@@ -171,7 +190,7 @@ class MainActivity : AppCompatActivity() {
     private fun startCore() {
         val dir = File(noBackupFilesDir, "tailnet")
         val licenses = File(filesDir, "licenses")
-        worker.execute {
+        runWorker {
             val result = runCatching {
                 copyLicenses(licenses)
                 network.publish()
@@ -246,12 +265,18 @@ class MainActivity : AppCompatActivity() {
         tunnelPort != 0 && url.port == tunnelPort
 
     private fun isAllowedExternal(url: Uri): Boolean {
-        if (url.scheme != "https") return false
+        if (!url.scheme.equals("https", ignoreCase = true)) return false
+        if (!url.userInfo.isNullOrEmpty()) return false
+        if (url.port != -1 && url.port != 443) return false
         val host = url.host?.lowercase().orEmpty()
-        val path = url.path.orEmpty()
-        return host == "dd-remote.ybblab.com" ||
-            (host == "github.com" && (path == "/ybblab/DD-Remote" || path.startsWith("/ybblab/DD-Remote/"))) ||
-            host == "login.tailscale.com" || host.endsWith(".tailscale.com")
+        if (host == "dd-remote.ybblab.com") return true
+        if (host == "github.com") {
+            val raw = url.toString().lowercase()
+            if (raw.contains("/..") || raw.contains("%2e")) return false
+            val path = runCatching { URI(url.toString()).normalize().path }.getOrNull().orEmpty()
+            return path == "/ybblab/DD-Remote" || path.startsWith("/ybblab/DD-Remote/")
+        }
+        return host == "login.tailscale.com" || host.endsWith(".tailscale.com")
     }
 
     private inner class Client : WebViewClient() {
@@ -286,13 +311,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private val lanDiscovery by lazy {
-        LanDiscovery(this) { ip ->
-            if (!isDestroyed && isShell(Uri.parse(web.url.orEmpty()))) {
-                eval("window.ddLanFound?.(${JSONObject.quote(ip)})")
-            }
+    private fun lanDiscoveryOrCreate(): LanDiscovery = lanDiscovery ?: LanDiscovery(this) { ip ->
+        if (!isDestroyed && isShell(Uri.parse(web.url.orEmpty()))) {
+            eval("window.ddLanFound?.(${JSONObject.quote(ip)})")
         }
-    }
+    }.also { lanDiscovery = it }
     private var cameraRequest: PermissionRequest? = null
     private val cameraPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         cameraRequest?.let { request ->
@@ -302,15 +325,35 @@ class MainActivity : AppCompatActivity() {
         }
         cameraRequest = null
     }
+    private fun decodeQrBitmap(uri: Uri): Bitmap {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { decoder, info, _ ->
+                val size = info.size
+                check(size.width.toLong() * size.height <= 40_000_000)
+                val scale = minOf(1.0, 960.0 / maxOf(size.width, size.height))
+                decoder.setTargetSize(maxOf(1, (size.width * scale).toInt()), maxOf(1, (size.height * scale).toInt()))
+            }
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        check(bounds.outWidth > 0 && bounds.outHeight > 0 && bounds.outWidth.toLong() * bounds.outHeight <= 40_000_000)
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 960) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        val decoded = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+            ?: error("decode failed")
+        val maxSide = maxOf(decoded.width, decoded.height)
+        if (maxSide <= 960) return decoded
+        val scale = 960.0 / maxSide
+        val scaled = Bitmap.createScaledBitmap(decoded, maxOf(1, (decoded.width * scale).toInt()), maxOf(1, (decoded.height * scale).toInt()), true)
+        if (scaled !== decoded) decoded.recycle()
+        return scaled
+    }
+
     private val pickQrImage = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) worker.execute {
+        if (uri != null) runWorker {
             val image = runCatching {
-                val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(contentResolver, uri)) { decoder, info, _ ->
-                    val size = info.size
-                    check(size.width.toLong() * size.height <= 40_000_000)
-                    val scale = minOf(1.0, 960.0 / maxOf(size.width, size.height))
-                    decoder.setTargetSize(maxOf(1, (size.width * scale).toInt()), maxOf(1, (size.height * scale).toInt()))
-                }
+                val bitmap = decodeQrBitmap(uri)
                 val bytes = ByteArrayOutputStream()
                 bitmap.compress(Bitmap.CompressFormat.JPEG, 92, bytes)
                 bitmap.recycle()
@@ -323,6 +366,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private inner class Chrome : WebChromeClient() {
+        override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+            if (!isShell(url?.let(Uri::parse))) { result?.cancel(); return true }
+            return super.onJsAlert(view, url, message, result)
+        }
+
+        override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+            if (!isShell(url?.let(Uri::parse))) { result?.cancel(); return true }
+            return super.onJsConfirm(view, url, message, result)
+        }
+
+        override fun onJsPrompt(view: WebView?, url: String?, message: String?, defaultValue: String?, result: JsPromptResult?): Boolean {
+            if (!isShell(url?.let(Uri::parse))) { result?.cancel(); return true }
+            return super.onJsPrompt(view, url, message, defaultValue, result)
+        }
+
         override fun onPermissionRequest(request: PermissionRequest) {
             if (!isShell(request.origin) || !isShell(Uri.parse(web.url.orEmpty())) ||
                 !request.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) || cameraRequest != null) {
@@ -345,7 +403,12 @@ class MainActivity : AppCompatActivity() {
 
         // The page's own full screen.
         override fun onShowCustomView(view: View, callback: CustomViewCallback) {
+            if (fullScreenView != null) {
+                callback.onCustomViewHidden()
+                return
+            }
             fullScreenView = view
+            fullScreenCallback = callback
             (window.decorView as FrameLayout).addView(view, FrameLayout.LayoutParams(-1, -1))
             WindowCompat.getInsetsController(window, window.decorView).apply {
                 systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -356,6 +419,9 @@ class MainActivity : AppCompatActivity() {
         override fun onHideCustomView() {
             fullScreenView?.let { (window.decorView as FrameLayout).removeView(it) }
             fullScreenView = null
+            val cb = fullScreenCallback
+            fullScreenCallback = null
+            cb?.onCustomViewHidden()
             WindowCompat.getInsetsController(window, window.decorView).show(WindowInsetsCompat.Type.systemBars())
         }
     }
@@ -431,12 +497,12 @@ class MainActivity : AppCompatActivity() {
                 else if (m.optBoolean("show")) controller.show(WindowInsetsCompat.Type.ime())
             }
             "phones" -> showShell()
-            "lan_discover" -> lanDiscovery.browse()
+            "lan_discover" -> lanDiscoveryOrCreate().browse()
             "lan_qr_file" -> pickQrImage.launch(arrayOf("image/png", "image/jpeg", "image/webp"))
             "unlock_request" -> unlockWithOwner()
             "language" -> prefs.edit().putString("language", m.optString("pref", m.optString("lang"))).apply()
             "open" -> Uri.parse(m.optString("url")).takeIf(::isAllowedExternal)?.let { url ->
-                runCatching { startActivity(Intent(Intent.ACTION_VIEW, url)) }
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, url).addCategory(Intent.CATEGORY_BROWSABLE)) }
             }
             "open_update" -> openUpdate(m.optString("name"), m.optString("version"))
             "copy" -> m.optString("text").takeIf { it.isNotEmpty() && it.length <= 8192 }?.let {
@@ -446,10 +512,13 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openUpdate(name: String, version: String) {
-        if (!stableReleaseVersion.matches(version) || name != "DD-Remote-Controller-$version-android.apk") return
+        if (!stableReleaseVersion.matches(version) || name != "DD-Remote-Controller-$version-android.apk") {
+            eval("window.ddUpdateOpened?.('open_failed')")
+            return
+        }
         val apk = File(apkInstaller.directory, name)
         val fromShell = shellUrl
-        worker.execute {
+        runWorker {
             val verified = apkInstaller.verifies(apk, version)
             val exists = apk.isFile
             if (!verified && exists) apk.delete()

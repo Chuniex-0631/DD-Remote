@@ -78,6 +78,7 @@ func (s *accountlessStore) put(id string, peer accountlessPeer) error {
 	if peer.Addr == "" {
 		delete(next, id)
 	} else {
+		peer.Phone.Online = false
 		next[id] = peer
 	}
 	data, err := json.Marshal(next)
@@ -146,6 +147,24 @@ func (s *accountlessStore) dial(ctx context.Context, id string, port uint16) (ne
 		_ = client.Close()
 	}
 	return conn, err
+}
+
+func (s *accountlessStore) dialPresence(ctx context.Context, id string, port uint16) (net.Conn, error) {
+	client, err := s.client(id)
+	if err != nil {
+		return nil, err
+	}
+	attempt, cancel := context.WithTimeout(ctx, 2*time.Second)
+	conn, err := client.DialTCPPort(attempt, port)
+	cancel()
+	if err == nil || ctx.Err() != nil {
+		return conn, err
+	}
+	// A restarted host needs a fresh handshake. Keep the shared client and any open streams.
+	if _, err := client.Ping(ctx); err != nil {
+		return nil, err
+	}
+	return client.DialTCPPort(ctx, port)
 }
 
 func (s *accountlessStore) probePath(ctx context.Context, id string) {
