@@ -10,13 +10,12 @@
     <string name="cancel">Cancel</string>
     <string name="revoke">Remove every device</string>
     <string name="status_starting">Turning on remote control…</string>
-    <string name="status_failed">Remote control could not turn on</string>
     <string name="pairing_failed">Could not start pairing. Check notification settings and wireless debugging.</string>
     <string name="start_failed">Could not start the virtual screen. Check the connection and try again.</string>
     <string name="revoked">Every device was removed.</string>
     <string name="notification_channel">Remote control session</string>
     <string name="notification_title">Remote control is active</string>
-    <string name="notification_text">The remote screen never shows on this Android device\'s display.</string>
+    <string name="notification_needs_engine">Open DD-Remote to grant permission again; until then remote devices can find this device but show no picture.</string>
     <string name="notification_waiting">Waiting for a device you allowed.</string>
     <string name="notification_connected">Connected: %1$s</string>
     <string name="self_test">Test screen</string>
@@ -39,13 +38,19 @@
     <string name="test_tap">Tap me</string>
     <string name="alert_channel">Security alerts</string>
     <string name="alert_wrong_password_title">%1$s entered a wrong access password</string>
-    <string name="alert_wrong_password_text">%1$d tries left before this device is removed. If it was not you, remove the device in DD-Remote.</string>
+    <plurals name="alert_wrong_password_text">
+        <item quantity="one">%1$d try left before this device is removed. If it was not you, remove the device in DD-Remote.</item>
+        <item quantity="other">%1$d tries left before this device is removed. If it was not you, remove the device in DD-Remote.</item>
+    </plurals>
     <string name="alert_device_removed_text">Too many wrong tries: the device was removed and needs a new pairing code.</string>
     <string name="alert_activity_channel">Connection activity</string>
     <string name="alert_paired_title">New device paired: %1$s</string>
     <string name="alert_paired_text">If this was not you, open DD-Remote and remove the device immediately.</string>
     <string name="alert_pair_refused_title">Pairing refused for %1$s</string>
-    <string name="alert_pair_wrong_text">Wrong pairing code (%1$d tries left). If this was not you, turn off remote control or Local network.</string>
+    <plurals name="alert_pair_wrong_text">
+        <item quantity="one">Wrong pairing code (%1$d try left). If this was not you, turn off remote control or Local network.</item>
+        <item quantity="other">Wrong pairing code (%1$d tries left). If this was not you, turn off remote control or Local network.</item>
+    </plurals>
     <string name="alert_pair_used_up_text">The pairing code was invalidated after 3 wrong tries.</string>
     <string name="alert_pair_key_mismatch_text">Security key verification failed and pairing was blocked.</string>
     <string name="alert_auth_failed_title">Unauthorized connection blocked</string>

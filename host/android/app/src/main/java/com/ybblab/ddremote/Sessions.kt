@@ -3,9 +3,13 @@
 
 package com.ybblab.ddremote
 
+import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import com.ybblab.ddremote.access.AccessMethod
 import com.ybblab.ddremote.adb.NetworkAdb
@@ -55,6 +59,7 @@ class Sessions(private val app: RemoteApp) {
         _enabled.value = on
         _problem.value = null
         if (on) {
+            if (app.tailnet.enabled || app.accountless.enabled) askToRunUnrestricted()
             if (app.lock.isSet.value && app.tailnet.enabled) app.tailnet.start()
             nextTryAt = 0L
             failures = 0
@@ -122,7 +127,8 @@ class Sessions(private val app: RemoteApp) {
         val state = RemoteService.state
         if (state == RemoteService.State.RUNNING || state == RemoteService.State.STARTING) {
             if (state == RemoteService.State.RUNNING) failures = 0
-            _problem.value = null
+            // A session waiting for its engine keeps saying why; the service retries the engine itself.
+            if (state == RemoteService.State.RUNNING || app.bridge.ready()) _problem.value = null
             return
         }
         val now = android.os.SystemClock.elapsedRealtime()
@@ -141,6 +147,11 @@ class Sessions(private val app: RemoteApp) {
     fun retry() {
         if (!_enabled.value) return
         nextTryAt = 0L
+        if (RemoteService.state == RemoteService.State.STARTING && !app.bridge.ready()) {
+            // The session is up and waiting for its engine: the owner asked to try the engine again now.
+            if (app.setupDone && app.lock.isSet.value) app.scope.launch { start() }
+            return
+        }
         keepOn()
     }
 
@@ -161,6 +172,23 @@ class Sessions(private val app: RemoteApp) {
         return problem
     }
 
+    /**
+     * Doze cuts an optimized app off the network while the phone lies still, so a remote device can no longer
+     * reach it. Ask once, when the owner turns remote on with cross-network access; the Settings row stays.
+     */
+    @SuppressLint("BatteryLife") // Remote access must stay reachable while the phone is idle.
+    private fun askToRunUnrestricted() {
+        val power = app.getSystemService(PowerManager::class.java) ?: return
+        if (power.isIgnoringBatteryOptimizations(app.packageName) || prefs.getBoolean(KEY_ASKED_UNRESTRICTED, false)) return
+        prefs.edit().putBoolean(KEY_ASKED_UNRESTRICTED, true).apply()
+        runCatching {
+            app.startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${app.packageName}"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
     /** 10 s after the first failure, doubling up to 80 s. */
     private fun backoff() = RETRY_MS shl (failures - 1).coerceIn(0, 3)
 
@@ -175,14 +203,16 @@ class Sessions(private val app: RemoteApp) {
                 }
                 if (app.bridge.ready()) null else StartProblem.ENGINE
             }
-            if (problem != null || !_enabled.value) return problem
+            if (!_enabled.value) return problem
+            // Start the session even without the engine: the server and tunnels let paired controllers find this
+            // phone and tell why there is no picture, and the service keeps trying to start the engine.
             ContextCompat.startForegroundService(
                 app,
                 Intent(app, RemoteService::class.java).setAction(RemoteService.ACTION_START),
             )
             // Starting from here on, so a failure the service reports later is told apart from an old one.
             RemoteService.state = RemoteService.State.STARTING
-            return null
+            return problem
         } catch (_: android.app.ForegroundServiceStartNotAllowedException) {
             // Android lets the app start it only while it is in use; the next open of the app does.
             nextTryAt = android.os.SystemClock.elapsedRealtime() + RETRY_MS
@@ -256,6 +286,7 @@ class Sessions(private val app: RemoteApp) {
 
     private companion object {
         const val KEY_USER_ENABLED = "user_enabled"
+        private const val KEY_ASKED_UNRESTRICTED = "asked_unrestricted_battery"
         const val REOFFER_MS = 5_000L
         const val RETRY_MS = 10_000L
     }

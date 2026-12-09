@@ -29,6 +29,7 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -425,6 +426,11 @@ func joinTailnet(ctx context.Context, s *tsnet.Server, h *hub, hostname string, 
 	if monitor, ok := s.Sys().NetMon.GetOK(); ok {
 		monitor.RegisterChangeCallback(func(change *netmon.ChangeDelta) {
 			if !change.IsInitialState && (change.DefaultInterfaceChanged || change.InterfaceIPsChanged || change.TimeJumped()) {
+				if proxies.accountless != nil && (change.DefaultInterfaceChanged || change.TimeJumped()) {
+					// Waking from sleep or switching networks can leave a Tailcat tunnel on dead sockets.
+					// The next dial or presence check registers again.
+					proxies.accountless.resetClients(false)
+				}
 				proxies.networkChanged()
 				h.push(map[string]any{"type": "network_changed"})
 			}
@@ -670,6 +676,30 @@ func readLicense(dir, name string) (string, error) {
 	return string(data), nil
 }
 
+// shellTypes are the pages' content types. Go reads them from the registry on Windows, where other software often
+// registers .css or .svg under a wrong type; with nosniff the page then loads without its styles.
+var shellTypes = map[string]string{
+	".html": "text/html; charset=utf-8",
+	".js":   "text/javascript; charset=utf-8",
+	".css":  "text/css; charset=utf-8",
+	".svg":  "image/svg+xml",
+	".png":  "image/png",
+	".json": "application/json",
+}
+
+func staticTypes(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := r.URL.Path
+		if strings.HasSuffix(name, "/") {
+			name += "index.html"
+		}
+		if t, ok := shellTypes[strings.ToLower(path.Ext(name))]; ok {
+			w.Header().Set("Content-Type", t)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // shellHandler serves the app's pages and their API. Every request is restricted to the exact loopback Host
 // (blocking DNS rebinding) and authenticated by the per-launch key, so another program on this computer cannot drive it.
 func mobileLANDiscovery() bool { return runtime.GOOS == "ios" || runtime.GOOS == "android" }
@@ -677,7 +707,7 @@ func mobileLANDiscovery() bool { return runtime.GOOS == "ios" || runtime.GOOS ==
 func shellHandler(h *hub, key, shellHost, shellOrigin string, proxies *proxySet, dir, licensesDir string, device func() Device, lc func() *local.Client, restart func(forget bool), updates *updateService) http.Handler {
 	files, _ := fs.Sub(shellFiles, "shell")
 	mux := http.NewServeMux()
-	mux.Handle("/", http.FileServer(http.FS(files)))
+	mux.Handle("/", staticTypes(http.FileServer(http.FS(files))))
 	authorized := func(r *http.Request, allowQuery bool) bool {
 		got := r.Header.Get("X-Key")
 		if got == "" && allowQuery {
@@ -721,7 +751,14 @@ func shellHandler(h *hub, key, shellHost, shellOrigin string, proxies *proxySet,
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
-		snapshot := h.refreshTailnet(ctx)
+		sync, stopSync := context.WithTimeout(ctx, tailnetRefreshWait)
+		snapshot := h.refreshTailnet(sync)
+		stopSync()
+		if snapshot == nil && ctx.Err() == nil {
+			// After the computer sleeps, Tailscale can take minutes to reconnect its device list. Answer with the
+			// devices it last listed and the Wi-Fi and accountless phones, which do not depend on it.
+			snapshot = h.snapshot()
+		}
 		if snapshot != nil && h.presenceChecks != nil {
 			if h.refreshPresence(ctx) {
 				snapshot = h.snapshot()
@@ -1175,6 +1212,9 @@ func tailnetState(status *ipnstate.Status, hostname string) map[string]string {
 	}
 	return map[string]string{"state": "starting"}
 }
+
+// tailnetRefreshWait bounds how long a manual refresh waits for Tailscale before answering with the last list.
+const tailnetRefreshWait = 8 * time.Second
 
 // A manual refresh wakes the poller and waits for a usable status, including after an iOS foreground resume.
 func (h *hub) refreshTailnet(ctx context.Context) []byte {
@@ -1795,6 +1835,9 @@ func (ps *proxySet) open(ip, name string) (int, string, error) {
 		return nil
 	}
 	rp.ErrorHandler = func(w http.ResponseWriter, r *http.Request, err error) {
+		// A phone that restarted leaves pooled connections to its old server that never answer;
+		// drop them so the next request dials the phone again instead of waiting on a dead one.
+		transport.CloseIdleConnections()
 		w.WriteHeader(http.StatusBadGateway)
 	}
 	p.port, p.secret, p.transport = port, secret, transport

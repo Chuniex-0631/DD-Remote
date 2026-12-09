@@ -13,7 +13,7 @@
 
     <!-- Welcome -->
     <string name="ui_welcome_title">Use your phone from another device</string>
-    <string name="ui_welcome_body">Connect to 「DD-Remote」 from a computer, tablet, or phone.</string>
+    <string name="ui_welcome_body">Connect to DD-Remote from a computer, tablet, or phone.</string>
     <string name="ui_platform_mac">Mac</string>
     <string name="ui_platform_windows">Windows</string>
     <string name="ui_platform_linux">Linux</string>
@@ -29,7 +29,7 @@
 
     <!-- Step 1: authorization -->
     <string name="ui_access_step_title">Authorize this phone</string>
-    <string name="ui_access_step_desc">Allow 「DD-Remote」 to create a separate screen.</string>
+    <string name="ui_access_step_desc">Allow DD-Remote to create a separate screen.</string>
     <string name="ui_access_method_group">Authorization method</string>
     <string name="ui_access_others">I have Shizuku, root or ADB</string>
     <string name="ui_access_others_desc">Setup and recovery after restart vary by method.</string>
@@ -49,11 +49,9 @@
 
     <!-- Step 2: remote access / Tailscale -->
     <string name="ui_remote_step_title">Choose how to connect</string>
-    <string name="ui_tailnet_row">Tailscale</string>
     <string name="ui_tailnet_off">Not signed in</string>
     <string name="ui_tailnet_needs_login">Waiting for sign-in</string>
     <string name="ui_tailnet_signed_in">Signed in</string>
-    <string name="ui_tailnet_sign_in">Authorize</string>
     <string name="ui_tailnet_open_browser">Open in this device’s browser</string>
     <string name="ui_tailnet_qr">Scan with another device</string>
     <string name="ui_tailnet_qr_desc">Scan with another phone or tablet</string>
@@ -63,21 +61,23 @@
     <string name="ui_tailnet_copy_short">Copy link</string>
     <string name="ui_tailnet_copy_desc">Copy the link and open it on a computer</string>
     <string name="ui_tailnet_skip">Set up later</string>
-    <string name="ui_tailnet_same_account">DD-Remote includes Tailscale; nothing else to install. Sign in to the same account on both devices and they find each other.</string>
     <string name="ui_tailnet_running_note">Connected to Tailscale. Your controller can look for this device on the same Tailscale network.</string>
 
     <!-- Step 5: ready -->
     <string name="ui_ready_title">Ready to go</string>
     <string name="ui_ready_desc">You can now add a controlling device.</string>
-    <string name="ui_apps_group">Apps that can be opened remotely</string>
     <string name="ui_apps_row">Allowed apps</string>
     <string name="ui_apps_note">Select the apps you want to access remotely.</string>
-    <string name="ui_apps_count">%1$d apps</string>
+    <plurals name="ui_apps_count">
+        <item quantity="one">%1$d app</item>
+        <item quantity="other">%1$d apps</item>
+    </plurals>
     <string name="ui_apps_all">Allow all apps</string>
     <string name="ui_apps_all_note">Every app on this Android device can be opened remotely, also ones you install later. Turn this off to choose apps one by one.</string>
+    <string name="ui_apps_none">None yet</string>
     <string name="ui_apps_all_count">All apps</string>
     <string name="ui_ready_on_other">On the controlling device</string>
-    <string name="ui_ready_how1">Open 「DD-Remote」 and choose Add device.</string>
+    <string name="ui_ready_how1">Open DD-Remote and choose Add device.</string>
     <string name="ui_ready_how2">Pair using your chosen connection method and check the verification code.</string>
     <string name="ui_ready_how3">Enter your access password to start.</string>
     <string name="ui_open_access">Set up</string>
@@ -99,16 +99,14 @@
     <string name="ui_route_unknown">Unknown route</string>
 
     <!-- Add a device -->
-    <string name="ui_add_needs_on">Remote is coming on. A code appears in a moment.</string>
+    <string name="ui_add_needs_on">Remote is coming on. You can pair in a moment.</string>
     <string name="ui_code_label">Pairing code</string>
     <string name="ui_code_left">Expires in %1$d:%2$02d · works once</string>
     <string name="ui_code_expired">Expired.</string>
     <string name="ui_new_code">New code</string>
     <string name="ui_copy_code">Copy pairing code</string>
     <string name="ui_code_copied">Pairing code copied</string>
-    <string name="ui_hide_qr">Hide QR code</string>
-    <string name="ui_add_footer">Works once, for 5 minutes. Three wrong tries and it stops working.</string>
-    <string name="ui_add_waiting">Waiting for the device to enter the code…</string>
+    <string name="ui_add_waiting">Waiting for the controller to pair…</string>
     <string name="ui_added_title">%1$s was added</string>
     <string name="ui_added_desc">This controller is paired. It still needs the access password to connect.</string>
 
@@ -142,7 +140,7 @@
     <string name="ui_network_error_short">Error</string>
     <string name="ui_network_tailnet_footer">Sign in with the same Tailscale account on both devices to connect across networks.</string>
     <string name="ui_group_addresses">Network details</string>
-    <string name="ui_network_name_hint">The name other devices see in 「DD-Remote」</string>
+    <string name="ui_network_name_hint">The name other devices see in DD-Remote</string>
     <string name="ui_network_tailnet_ip">Tailscale address</string>
     <string name="ui_network_tailnet_ip_hint">For authorized devices on your Tailscale network</string>
     <string name="ui_follow_system">Follow system</string>
@@ -215,7 +213,7 @@
     <string name="ui_faq_not_found_q">The other device doesn\'t show this Android device</string>
     <string name="ui_faq_not_found_a">Check that remote access is on. On the same Wi-Fi, enable local access. Across networks, use a Tailcat invitation or sign in with the same Tailscale account.</string>
     <string name="ui_faq_reboot_q">It stopped working after the Android device restarted</string>
-    <string name="ui_faq_reboot_a">Open 「DD-Remote」 and check the authorization and connection prompts. With root, the app tries to resume if remote access was on before the restart and authorization is still valid.</string>
+    <string name="ui_faq_reboot_a">Open DD-Remote and check the authorization and connection prompts. With root, the app tries to resume if remote access was on before the restart and authorization is still valid.</string>
     <string name="ui_faq_slow_q">The picture is slow or blurry</string>
     <string name="ui_faq_slow_a">Try a local connection on the same Wi‑Fi. If video stutters across networks, try lowering picture quality on the controller.</string>
     <string name="ui_faq_app_q">An app won\'t open or shows black</string>
@@ -239,7 +237,6 @@
     <string name="ui_pair_where_split_how">Put DD-Remote and Settings side by side, then type it in DD-Remote.</string>
     <string name="ui_pair_where_tile_how">Add the DD-Remote tile to Quick Settings, then type it there.</string>
     <string name="ui_pair_where_open">Set up</string>
-    <string name="ui_add_how">Open DD-Remote on your other device, choose “%1$s”, confirm the verification code below, and type these 6 digits</string>
     <string name="virtual_home_search">Search apps</string>
     <string name="virtual_home_no_match">No app matches</string>
     <string name="ui_name_with_model">%1$s (%2$s)</string>
@@ -297,7 +294,7 @@
     <string name="ui_live_many">%1$d devices are using it</string>
     <string name="ui_devices_all">All %1$d</string>
     <string name="ui_state_needs_access">Authorization needs attention</string>
-    <string name="ui_state_needs_access_desc">Once it is ready, remote comes on by itself.</string>
+    <string name="ui_state_needs_access_desc">Paired devices can still find this device. The picture starts by itself once authorization is ready.</string>
     <string name="ui_state_failed_desc">It tries again by itself in a moment, or you can try now.</string>
     <string name="ui_retry">Try again</string>
     <string name="ui_live_offline">No network</string>
@@ -315,7 +312,7 @@
     <string name="ui_licenses_note">DD-Remote is released under Apache-2.0. These are the full licenses of the app and the open source parts it uses.</string>
     <string name="ui_privacy_intro">DD-Remote lets your own other devices use this Android device. This says what it keeps, where data goes and who can see it.</string>
     <string name="ui_privacy_s1_title">Account and data collection</string>
-    <string name="ui_privacy_s1">Local and Tailcat connections do not require an account. With Tailscale, your devices find each other on your Tailscale network. 「DD-Remote」 does not collect your screen, input, or personal data.</string>
+    <string name="ui_privacy_s1">Local and Tailcat connections do not require an account. With Tailscale, your devices find each other on your Tailscale network. DD-Remote does not collect your screen, input, or personal data.</string>
     <string name="ui_privacy_s2_title">Screen and input stay between your devices</string>
     <string name="ui_privacy_s2">Screen video and input are end-to-end encrypted between the Android device and the paired controller.</string>
     <string name="ui_privacy_s3_title">Outside services it uses</string>
@@ -337,8 +334,7 @@
     <string name="ui_pair_verify_title">Owner verification required</string>
     <string name="ui_pair_verify_desc">Use this Android device’s screen lock or biometrics before showing your pairing invitation.</string>
     <string name="ui_pair_verify_action">Verify identity</string>
-    <string name="ui_pair_screen_lock_desc">Set a screen lock so 「DD-Remote」 can verify your identity before showing a pairing invitation.</string>
-    <string name="ui_key_verify_group">First-time key verification</string>
+    <string name="ui_pair_screen_lock_desc">Set a screen lock so DD-Remote can verify your identity before showing a pairing invitation.</string>
     <string name="ui_key_verify_code">Verification code</string>
     <string name="ui_key_verify_hint">Confirm this code matches the one shown on your DD-Remote client before pairing.</string>
     <string name="ui_network_exposure_label">Local remote access port</string>
@@ -346,17 +342,13 @@
     <string name="ui_network_exposure_hint">Paired devices can still use an enabled cross-network method.</string>
     <string name="ui_network_exposure_value_lan">Open only on the current Wi‑Fi</string>
     <string name="ui_network_exposure_hint_lan">This port provides an encrypted connection and closes automatically when you leave this Wi‑Fi network.</string>
-    <string name="ui_access_network_warning">Uses an ADB port already open on this device. ADB traffic is unencrypted.</string>
+    <string name="ui_access_network_warning">ADB traffic is unencrypted. Keep this port open only on networks you trust.</string>
     <string name="ui_check_off_bad">Remote control is off</string>
     <string name="ui_check_off_why">Turn on the switch on Home when you want paired devices to connect.</string>
     <string name="ui_log_service_start">Remote control turned on</string>
     <string name="ui_log_service_stop">Remote control turned off</string>
     <string name="ui_log_service_duration">Ran for %1$s</string>
     <string name="ui_log_service_stop_notifications">Remote stopped: notifications were turned off</string>
-    <string name="ui_log_sensitive">%1$s used %2$s</string>
-    <string name="ui_log_sensitive_live">%1$s is using %2$s</string>
-    <string name="ui_log_sensitive_desc">On the virtual screen, for %1$s.</string>
-    <string name="ui_log_sensitive_open">On the virtual screen; still in use, or the Android device stopped before it ended.</string>
     <string name="ui_tl_sensitive_start">%1$s started using %2$s</string>
     <string name="ui_tl_sensitive_stop">%1$s stopped using %2$s</string>
     <string name="ui_state_notifications">Turn on notifications</string>
@@ -368,8 +360,6 @@
     <string name="ui_log_leak_desc">A remote app window may have appeared on the Android device’s physical display.</string>
     <string name="ui_refused_key_mismatch">Security key verification mismatch — pairing blocked.</string>
 
-    <string name="ui_tailnet_login_methods">Choose how to sign in</string>
-    <string name="ui_tailnet_any_one">Any one below works</string>
     <string name="ui_tailnet_browser_desc">Authorize directly in this device’s browser</string>
     <string name="ui_setup_notifications_title">Turn on safety notifications</string>
     <string name="ui_setup_notifications_desc">Stop remote access at any time from its notification.</string>
@@ -404,7 +394,10 @@
     <string name="ui_perm_screen_capture">Screen recording</string>
     <string name="ui_perm_count">%1$s ×%2$d</string>
     <string name="ui_perm_time">%1$s · %2$s</string>
-    <string name="ui_log_more_apps">+%1$d more apps</string>
+    <plurals name="ui_log_more_apps">
+        <item quantity="one">+%1$d more app</item>
+        <item quantity="other">+%1$d more apps</item>
+    </plurals>
     <string name="ui_log_no_controller">No controller connected</string>
     <string name="ui_log_in_front">%1$s in front</string>
     <string name="ui_log_apps_title">Apps and permissions</string>
@@ -419,9 +412,6 @@
     </plurals>
     <string name="lan_title">Local network</string>
     <string name="lan_scope">Pair and connect on the current Wi‑Fi. Access turns off when you leave this network.</string>
-    <string name="lan_scan">Scan from the controller on this Wi-Fi</string>
-    <string name="ui_lan_pair_address">Local address: %1$s</string>
-    <string name="ui_pair_tailcat_footer">Turn on Tailcat before pairing if you want this controller to connect away from home.</string>
     <string name="ui_pair_tailcat_desc">Pair and connect across networks with Tailcat.</string>
     <string name="ui_pair_account_desc">Use the same Tailscale account on both devices.</string>
     <string name="ui_pair_account_sign_in">Sign in to Tailscale in Connection settings on this Android device.</string>
@@ -448,7 +438,7 @@
     <string name="ui_lan_pair_hint">Turn on local network access for nearby pairing.</string>
     <string name="ui_lan_pair_network">Local access is unavailable. Connect this Android device to Wi‑Fi and try again.</string>
     <string name="ui_lan_pair_enable">Turn on local network access</string>
-    <string name="ui_onboarding_brand">「DD-Remote」</string>
+    <string name="ui_onboarding_brand">DD-Remote</string>
     <string name="ui_setup_access_other">Other authorization methods</string>
     <string name="ui_setup_access_other_desc">Network debugging, Shizuku, Root</string>
     <string name="ui_setup_wireless_hint">Notification, tile, or split screen</string>
@@ -459,15 +449,15 @@
     <string name="ui_setup_pair_choose">Choose a pairing method</string>
     <string name="ui_setup_pair_notification">Pair from notifications</string>
     <string name="ui_setup_pair_notification_desc">Enter the code in the pairing notification</string>
-    <string name="ui_setup_pair_notification_permission">Allow 「DD-Remote」 to send notifications.</string>
+    <string name="ui_setup_pair_notification_permission">Allow DD-Remote to send notifications.</string>
     <string name="ui_setup_pair_open_code">In Wireless debugging, tap Pair device with pairing code and keep the dialog open.</string>
-    <string name="ui_setup_pair_notification_input">Pull down the notification shade and enter the code in the 「DD-Remote」 pairing notification.</string>
+    <string name="ui_setup_pair_notification_input">Pull down the notification shade and enter the code in the DD-Remote pairing notification.</string>
     <string name="ui_setup_pair_tile">Pair from Quick Settings</string>
     <string name="ui_setup_pair_split">Pair in split screen</string>
-    <string name="ui_setup_pair_split_desc">Show 「DD-Remote」 beside system Settings in split screen or a floating window.</string>
-    <string name="ui_setup_split_place">From Recents, place 「DD-Remote」 alongside system Settings.</string>
-    <string name="ui_setup_split_input">Enter the 6-digit code in 「DD-Remote」.</string>
-    <string name="ui_setup_tile_place">Edit Quick Settings and add the pairing tile for 「DD-Remote」.</string>
+    <string name="ui_setup_pair_split_desc">Show DD-Remote beside system Settings in split screen or a floating window.</string>
+    <string name="ui_setup_split_place">From Recents, place DD-Remote alongside system Settings.</string>
+    <string name="ui_setup_split_input">Enter the 6-digit code in DD-Remote.</string>
+    <string name="ui_setup_tile_place">Edit Quick Settings and add the pairing tile for DD-Remote.</string>
     <string name="ui_setup_tile_input">Pull down Quick Settings, tap the pairing tile, and enter the code.</string>
     <string name="ui_setup_connection_desc">Choose a method. You can change it later in Settings.</string>
     <string name="ui_setup_connection_on">On</string>
@@ -481,19 +471,20 @@
     <string name="ui_setup_tailcat_how">How Tailcat connects</string>
     <string name="ui_setup_tailcat_direct">Across networks, devices find each other through a public relay (DERP), then try an encrypted direct connection.</string>
     <string name="ui_setup_tailcat_relay">If a direct connection is unavailable, the encrypted session stays on the relay, which may limit video quality.</string>
-    <string name="ui_settings_tailcat_label">Tailcat on</string>
+    <string name="ui_settings_tailcat_label">No sign-in</string>
     <string name="ui_settings_tailcat_note">Use a one-time Tailcat invitation in Add device to pair across networks without an account.</string>
     <string name="ui_setup_password_desc">Paired devices use this password to unlock.</string>
     <string name="ui_setup_password_save">Save and continue</string>
     <string name="ui_setup_password_owner">Verify your identity to save.</string>
     <string name="ui_setup_password_protection">After 5 incorrect attempts, the device must pair again.</string>
-    <string name="ui_setup_notification_preview">「DD-Remote」 is running</string>
+    <string name="ui_setup_notification_preview">DD-Remote is running</string>
     <string name="ui_setup_optional">Optional settings</string>
     <string name="ui_setup_apps_desc">Choose the apps you can open remotely.</string>
-    <string name="ui_setup_keyboard_name">「DD-Remote」 keyboard</string>
+    <string name="ui_setup_keyboard_name">DD-Remote keyboard</string>
     <string name="ui_setup_keyboard_desc">Type Chinese or emoji.</string>
-    <string name="ui_setup_access_already_running">Skip, 「DD-Remote」 is running</string>
-    <string name="ui_settings_lan_label">Local access on</string>
+    <string name="ui_setup_access_already_running">Skip, DD-Remote is running</string>
+    <string name="ui_settings_lan_label">Local network</string>
+    <string name="ui_settings_tailscale_label">Tailscale</string>
     <string name="ui_setup_wireless_developer">Tap Build number seven times in About phone.</string>
     <string name="ui_setup_tailcat_short">Pair and connect across networks with Tailcat.</string>
     <string name="ui_setup_password_min">Use 6–64 characters.</string>

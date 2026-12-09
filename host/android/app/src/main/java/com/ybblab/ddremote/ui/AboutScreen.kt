@@ -106,7 +106,7 @@ internal fun AboutScreen(
                 InfoPanelDivider()
                 InfoSpecItem(
                     label = stringResource(R.string.ui_phone_model),
-                    value = listOf(Build.MANUFACTURER, Build.MODEL).distinct().joinToString(" "),
+                    value = listOf(com.ybblab.ddremote.DeviceNames.manufacturer, Build.MODEL).filter { it.isNotEmpty() }.distinct().joinToString(" "),
                 )
                 InfoPanelDivider()
                 InfoSpecItem(

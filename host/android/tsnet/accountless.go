@@ -10,9 +10,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/tailscale/tailcat"
@@ -92,7 +96,7 @@ func runAccountless(scanner *bufio.Scanner, dir, target, port, initialInterface 
 				keys = next
 			case "network":
 				current, err := os.ReadFile(path)
-				if cmd.DefaultInterface != initialInterface || (err == nil && !bytes.Equal(initial, current)) {
+				if cmd.DefaultInterface != initialInterface || (err == nil && routeChanged(initial, current, initialInterface)) {
 					// Android's Go network monitor may miss the default-network change.
 					// Restart with the same identity and refresh the UDP sockets and relay connection.
 					return
@@ -162,4 +166,42 @@ func runAccountless(scanner *bufio.Scanner, dir, target, port, initialInterface 
 			conn.Close()
 		}
 	}
+}
+
+// routeChanged says whether the default interface's own addresses differ between two interfaces.json snapshots.
+// Other interfaces come and go (VPN tools, a second SIM, rotating IPv6 privacy addresses) without touching the
+// path this phone is reached on; restarting for them would drop every session for nothing.
+func routeChanged(before, after []byte, name string) bool {
+	addrs := func(data []byte) ([]string, bool) {
+		var entries []ifaceEntry
+		if json.Unmarshal(data, &entries) != nil {
+			return nil, false
+		}
+		for _, e := range entries {
+			if e.Name == name {
+				var list []string
+				for _, a := range e.Addrs {
+					p, err := netip.ParsePrefix(strings.TrimSpace(a))
+					if err != nil || !p.Addr().IsGlobalUnicast() {
+						continue
+					}
+					if p.Addr().Is4() {
+						list = append(list, p.Addr().String())
+					} else if network, err := p.Addr().Prefix(64); err == nil {
+						// Privacy addresses rotate within the same /64; a new network brings a new prefix.
+						list = append(list, network.String())
+					}
+				}
+				slices.Sort(list)
+				return append(slices.Compact(list), fmt.Sprint(e.Up)), true
+			}
+		}
+		return nil, true
+	}
+	a, okA := addrs(before)
+	b, okB := addrs(after)
+	if !okA || !okB {
+		return !bytes.Equal(before, after)
+	}
+	return !slices.Equal(a, b)
 }

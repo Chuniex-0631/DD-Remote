@@ -353,7 +353,7 @@ fun AccessContent(
                         Chevron()
                     }
                 }
-                GroupFooter(stringResource(R.string.ui_battery_footer))
+                if (!batteryUnrestricted) GroupFooter(stringResource(R.string.ui_battery_footer))
             }
             Spacer(Modifier.height(24.dp))
         }

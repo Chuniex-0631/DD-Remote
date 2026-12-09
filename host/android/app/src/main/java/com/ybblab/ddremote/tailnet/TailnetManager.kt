@@ -335,6 +335,12 @@ class TailnetManager(
         }
     }
 
+    /** After Doze or a long sleep the helper's sockets can be stale although no network callback ran. */
+    fun networkMayHaveChanged() {
+        if (process?.isAlive != true) return
+        refreshNetwork(File(context.filesDir, stateDir), context.getSystemService(ConnectivityManager::class.java))
+    }
+
     private fun refreshNetwork(dir: File, connectivity: ConnectivityManager?) {
         val network = connectivity?.activeNetwork
         val route = network?.let { connectivity.getLinkProperties(it)?.interfaceName }.orEmpty()

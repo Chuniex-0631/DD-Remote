@@ -49,12 +49,13 @@
       widthAria: '宽度', heightAria: '高度', widthPh: '宽', heightPh: '高',
       forgetFoot: '取消配对后，这台控制端要用新的配对码才能再连接这台 Android 设备。', retry: '重试', thisPhone: '这台 Android 设备',
       linkConnecting: n => n ? `正在连接 ${n}` : '正在连接 Android 设备', linkOpening: '正在打开虚拟屏幕', linkLost: '连接中断，正在重连',
+      linkEngineAccess: 'Android 设备需要重新授权', linkEngineAccessHelp: 'Android 设备已在线，但 DD远程 还拿不到系统权限（无线调试、Shizuku 或 Root），所以暂时没有画面。请在该设备上打开 DD远程 完成授权，授权后画面会自动出现。',
       linkEngine: 'Android 设备正在恢复远程服务', linkEngineHelp: '等待 Android 设备恢复虚拟屏幕。如果持续无法恢复，请在 Android 设备上检查系统授权。',
       engineUnavailable: 'Android 设备的远程服务暂时没有响应。',
       textFailed: '文字未能输入 Android 设备，请重试。',
       inputFailed: 'Android 设备未能执行这次操作，请重试。',
       inputScreenUnavailable: '虚拟屏幕暂时无法操作。请稍等片刻再试。',
-      inputDenied: 'Android 系统拒绝了远程操作。请在被控端检查「DD远程」的系统授权。',
+      inputDenied: 'Android 系统拒绝了远程操作。请在被控端检查 DD远程 的系统授权。',
       linkPicture: '已连接 Android 设备，正在恢复画面', linkPictureHelp: '设备仍在线，DD远程 会继续尝试接收画面。',
       linkFailed: '连不上这台 Android 设备', linkFailedWhy: '请确认 Android 设备已联网、首页的远程控制已开启。DD远程 会继续在后台重试。',
       linkAttempt: n => n > 1 ? `第 ${n} 次尝试` : '',
@@ -140,6 +141,7 @@
       widthAria: 'Width', heightAria: 'Height', widthPh: 'W', heightPh: 'H',
       forgetFoot: 'This controller then needs a new pairing code to reach this Android device again.', retry: 'Try again', thisPhone: 'this Android device',
       linkConnecting: n => n ? `Connecting to ${n}` : 'Connecting to Android device', linkOpening: 'Opening the virtual screen', linkLost: 'Connection lost, reconnecting',
+      linkEngineAccess: 'The Android device needs permission again', linkEngineAccessHelp: 'The device is online, but DD-Remote cannot get its system permission yet (wireless debugging, Shizuku or root), so there is no picture. Open DD-Remote on the device to grant it; the picture appears by itself afterwards.',
       linkEngine: 'The Android device is restarting its remote service', linkEngineHelp: 'Waiting for the virtual screen. If it stalls, check the system permission on the Android device.',
       engineUnavailable: "The Android device's remote service is not answering right now.",
       textFailed: 'The text could not be entered on the Android device. Try again.',
@@ -420,6 +422,8 @@
   let stopped = false, hasRenderedFrame = false, pictureHoldUntil = 0;
   let pendingJpeg = null, decodingJpeg = false, homeVideoGeneration = 0;
   let engineRecovering = false;
+  let engineReason = ''; // 'access' while the phone has no way to start its engine.
+  const engineTitle = () => engineReason === 'access' ? words.linkEngineAccess : words.linkEngine;
   let ws = null, wsAuthed = false, wsOpenedOnce = false, wsConsecutiveFails = 0;
   let mediaWs = null, mediaRetry = 0, mediaConnectTimer = 0, sessionId = '', iceServers = [], sentQuality = '';
   let lastMediaAt = 0;
@@ -961,12 +965,16 @@
     $('lock-error').textContent = '';
     let coolingDown = false;
     try {
-      const response = await fetch('/api/unlock', {
+      const send = () => fetch('/api/unlock', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ password }),
         cache: 'no-store'
       });
+      let response = await send();
+      // 502 means the desktop app reached no live server on the Android device (it just restarted), so the
+      // password was never checked; the desktop app has dropped the stale connection, and one more try gets through.
+      if (response.status === 502) response = await send();
       let body = {};
       try { body = await response.json(); } catch (_) {}
       $('lock-password').value = '';
@@ -1560,20 +1568,21 @@
     return true;
   }
 
-  function showEngineRecovery() {
+  function showEngineRecovery(reason) {
+    if (reason !== undefined) engineReason = reason;
     engineRecovering = true;
     frameRecoverySince = 0;
     lastFps = 0;
     rttMs = null;
     setVideoTransport(null);
-    state(words.linkEngine);
+    state(engineTitle());
     setLink('engine');
     $('error').textContent = '';
     showStats();
   }
 
   function handleServerMessage(msg, transport) {
-      if (msg.type === 'engine_recovering') { showEngineRecovery(); return; }
+      if (msg.type === 'engine_recovering') { showEngineRecovery(msg.reason || ''); return; }
       if (msg.type === 'quality') { streamKbps = msg.kbps || 0; streamCap = msg.fps || 60; showStats(); return; }
       if (msg.type === 'pong') {
         if (!engineRecovering && msg.t && (transport === 'rtc') === !!rtcControl()) {
@@ -1777,7 +1786,7 @@
     }
     el.className = `status-pill ${linkKind === 'failed' || linkKind === 'ended' ? 'err' : 'warn'}`;
     text.textContent = linkKind === 'ended' ? endedTitle() : linkKind === 'failed' ? words.linkFailed
-      : linkKind === 'lost' ? words.linkLost : linkKind === 'engine' ? words.linkEngine
+      : linkKind === 'lost' ? words.linkLost : linkKind === 'engine' ? engineTitle()
       : linkKind === 'picture' ? words.linkPicture : words.connecting;
   }
   function setLink(kind) {
@@ -1819,13 +1828,14 @@
     }
     $('link-title').textContent = failed ? words.linkFailed
       : picture ? words.linkPicture
-      : linkKind === 'engine' ? words.linkEngine
+      : linkKind === 'engine' ? engineTitle()
       : linkKind === 'lost' ? words.linkLost
       : linkKind === 'opening' ? words.linkOpening
       : words.linkConnecting(phoneName);
     $('link-detail').textContent = failed ? words.linkFailedWhy
       : picture ? words.linkPictureHelp
-      : linkKind === 'engine' ? [words.linkEngineHelp, words.linkAttempt(linkAttempts)].filter(Boolean).join(' ')
+      : linkKind === 'engine' ? (engineReason === 'access' ? words.linkEngineAccessHelp
+        : [words.linkEngineHelp, words.linkAttempt(linkAttempts)].filter(Boolean).join(' '))
       : words.linkAttempt(linkAttempts);
   }
   setInterval(() => {
@@ -1936,7 +1946,7 @@
         wsConsecutiveFails = 0;
         engineRecovering = false;
         if (msg.engineRecovering === true) {
-          showEngineRecovery();
+          showEngineRecovery(msg.engineReason || '');
         } else if (!resumed) {
           if (!hasRenderedFrame) pictureHoldUntil = performance.now() + PICTURE_HOLD_MS;
           setLink('opening');

@@ -10,6 +10,11 @@ object DeviceNames {
     /** A model as a person knows it. Older controllers sent "MacBook Air · Apple M3"; only the first part is the model. */
     fun friendlyModel(model: String): String = model.substringBefore(" · ").trim()
 
+    /** The maker's name, or empty where the system leaves Android's "unknown" placeholder (as emulators do). */
+    val manufacturer: String by lazy {
+        android.os.Build.MANUFACTURER.trim().takeUnless { it.equals(android.os.Build.UNKNOWN, ignoreCase = true) }.orEmpty()
+    }
+
     /** The model to put after [name], or empty when there is none or the name already contains it. */
     fun modelSuffix(name: String, model: String): String {
         val friendly = friendlyModel(model)

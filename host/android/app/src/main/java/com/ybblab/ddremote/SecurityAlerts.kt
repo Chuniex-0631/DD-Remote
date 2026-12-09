@@ -75,7 +75,7 @@ object SecurityAlerts {
     }
 
     fun wrongPassword(context: Context, deviceName: String, triesLeft: Int) {
-        val text = if (triesLeft > 0) context.getString(R.string.alert_wrong_password_text, triesLeft)
+        val text = if (triesLeft > 0) context.resources.getQuantityString(R.plurals.alert_wrong_password_text, triesLeft, triesLeft)
         else context.getString(R.string.alert_device_removed_text)
         postSecurity(context, context.getString(R.string.alert_wrong_password_title, deviceName), text)
     }
@@ -99,7 +99,7 @@ object SecurityAlerts {
         val text = when (reason) {
             "key_mismatch" -> context.getString(R.string.alert_pair_key_mismatch_text)
             "used_up" -> context.getString(R.string.alert_pair_used_up_text)
-            else -> context.getString(R.string.alert_pair_wrong_text, triesLeft)
+            else -> context.resources.getQuantityString(R.plurals.alert_pair_wrong_text, triesLeft, triesLeft)
         }
         postSecurity(context, context.getString(R.string.alert_pair_refused_title, name), text)
     }

@@ -66,8 +66,6 @@
     <string name="pairing_method_tile_desc">Open a keypad from Quick Settings</string>
     <string name="pairing_options">Other ways to pair</string>
     <string name="pairing_options_intro">When DD-Remote’s notification can’t be used with the pairing dialog open, pick one way to type the code. You pair once.</string>
-    <string name="pairing_other_way">Can’t type in the notification?</string>
-    <string name="pairing_other_way_desc">Use split screen, a small window or a Quick Settings tile</string>
     <string name="pairing_paired">Paired</string>
     <string name="pairing_split_needed_desc">The code dialog and this keypad have to be on screen together. From Recents, put DD-Remote or Settings in split screen or a small window.</string>
     <string name="pairing_split_needed_title">Use split screen or a small window first</string>
@@ -96,15 +94,11 @@
     <string name="root_unchecked">Root needs checking</string>
     <string name="session_in_progress">In progress</string>
     <string name="setup_method_compare">How they differ</string>
-    <string name="setup_next">Next · %1$d/%2$d</string>
     <string name="setup_privacy">Your data stays on this Android device</string>
     <string name="setup_recommended">Recommended</string>
     <string name="setup_step_developer_action">Open About phone</string>
     <string name="setup_step_developer_desc">In About phone, tap Build number seven times. Some phones keep it under Version.</string>
     <string name="setup_step_developer_title">Turn on Developer options</string>
-    <string name="setup_step_notify_action">Allow notifications</string>
-    <string name="setup_step_notify_settings">Allow in Settings</string>
-    <string name="setup_step_notify_title">Allow notifications</string>
     <string name="setup_step_pair_desc">Open Wireless debugging and tap “Pair device with pairing code”. Keep that dialog open and enter the six-digit code in DD-Remote\'s notification.</string>
     <string name="setup_step_pair_title">Pair with Wireless debugging</string>
     <string name="setup_step_root_desc">Allow DD-Remote in your root manager. If you’ve already granted access, DD-Remote checks it automatically.</string>

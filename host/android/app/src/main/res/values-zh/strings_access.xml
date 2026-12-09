@@ -66,8 +66,6 @@
     <string name="pairing_method_tile_desc">从快捷设置弹出输入框</string>
     <string name="pairing_options">其他配对方式</string>
     <string name="pairing_options_intro">配对弹窗打开时用不了 DD远程 的通知，就选一种方式输入配对码。配对只需一次。</string>
-    <string name="pairing_other_way">通知栏输不了配对码？</string>
-    <string name="pairing_other_way_desc">改用分屏、小窗或快捷设置磁贴</string>
     <string name="pairing_paired">已配对</string>
     <string name="pairing_split_needed_desc">配对码弹窗和这个输入框要同时在屏幕上。从最近任务里，把 DD远程 或设置放进分屏或小窗。</string>
     <string name="pairing_split_needed_title">先进入分屏或小窗</string>
@@ -96,15 +94,11 @@
     <string name="root_unchecked">待检查 Root</string>
     <string name="session_in_progress">进行中</string>
     <string name="setup_method_compare">授权方式的区别</string>
-    <string name="setup_next">接下来 · %1$d/%2$d</string>
     <string name="setup_privacy">数据只留在本机</string>
     <string name="setup_recommended">推荐</string>
     <string name="setup_step_developer_action">去「关于手机」</string>
     <string name="setup_step_developer_desc">在「关于手机」里连点「版本号」7 次；有的手机在「版本信息」里。</string>
     <string name="setup_step_developer_title">打开开发者选项</string>
-    <string name="setup_step_notify_action">允许通知</string>
-    <string name="setup_step_notify_settings">去设置里允许通知</string>
-    <string name="setup_step_notify_title">允许通知</string>
     <string name="setup_step_pair_desc">打开「无线调试」，点「使用配对码配对设备」；弹窗别关，在 DD远程 的通知里输入 6 位配对码。</string>
     <string name="setup_step_pair_title">无线调试配对</string>
     <string name="setup_step_root_desc">请在 Root 管理器中允许 DD远程。已有授权会自动检查。</string>

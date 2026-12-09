@@ -8,6 +8,14 @@
 All notable changes to DD-Remote are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and versions follow [Semantic Versioning](https://semver.org/).
 
+## [0.2.2] - 2026-12-09
+
+- More reliable connections: the controller reconnects after the Android device idles, sleeps, or reopens DD-Remote.
+- If the host loses access, the controller asks you to re-authorize, and the picture returns once you do.
+- Fixed the controller layout breaking on some Windows computers.
+- Offline devices can still be tried, with tips when the connection fails.
+- Remote turns on when host setup finishes. Update the host and controller together.
+
 ## [0.2.1] - 2026-12-08
 
 - The controller shows a device online after the host confirms the existing pairing. After clearing the host app's data, the old pairing shows as offline. Pair again to resume access.

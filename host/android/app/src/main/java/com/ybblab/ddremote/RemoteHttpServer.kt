@@ -58,6 +58,8 @@ class RemoteHttpServer(
     private val port: Int = PORT,
     private val bridgeSecret: ByteArray? = null,
     private val accountless: com.ybblab.ddremote.tailnet.TailnetManager? = null,
+    /** True while the phone has no way to start its engine (wireless debugging off, Shizuku stopped...). */
+    private val engineNeedsAccess: () -> Boolean = { false },
     private val onActiveControllersChanged: (List<String>) -> Unit = {},
     private val onControllerConnected: () -> Unit = {},
     idleDisplayReleaseMs: Long = DEFAULT_IDLE_DISPLAY_RELEASE_MS,
@@ -238,8 +240,8 @@ class RemoteHttpServer(
             android.provider.Settings.Global.getString(context.contentResolver, android.provider.Settings.Global.DEVICE_NAME)
         }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() } ?: buildModel
         val model = DeviceNames.phoneMarketName.ifBlank {
-            val manufacturer = android.os.Build.MANUFACTURER
-            if (name.contains(buildModel, ignoreCase = true)) manufacturer else "$manufacturer $buildModel"
+            val manufacturer = DeviceNames.manufacturer
+            if (name.contains(buildModel, ignoreCase = true)) manufacturer else "$manufacturer $buildModel".trim()
         }
         return json.put("phoneName", name.take(80))
             .put("phoneModel", DeviceNames.modelSuffix(name, model).take(80))
@@ -1137,13 +1139,21 @@ class RemoteHttpServer(
         }
     }
 
+    /** Tells controllers why there is no picture: the engine restarting, or the phone needing its access again. */
+    private fun engineStatus(): JSONObject = JSONObject().put("type", "engine_recovering")
+        .apply { if (runCatching(engineNeedsAccess).getOrDefault(false)) put("reason", "access") }
+
+    @Volatile private var lastEngineStatus = ""
+
+    /** Called again while the engine stays away: controllers hear only when the reason changes. */
     internal fun reportEngineRecovery() {
+        val status = engineStatus().toString()
         val sessions = synchronized(sessionLock) {
-            if (!engineRecovering.compareAndSet(false, true)) return
+            if (!engineRecovering.compareAndSet(false, true) && status == lastEngineStatus) return
+            lastEngineStatus = status
             appliedPackages = null
             wsSessions.toList()
         }
-        val status = """{"type":"engine_recovering"}"""
         sessions.forEach { it.enqueueText(status) }
     }
 
@@ -2086,6 +2096,7 @@ class RemoteHttpServer(
         fun authReply(): String = JSONObject().put("type", "auth_ok")
             .put("session", id)
             .put("engineRecovering", engineRecovering.get())
+            .apply { if (engineRecovering.get() && runCatching(engineNeedsAccess).getOrDefault(false)) put("engineReason", "access") }
             .put("iceServers", JSONArray(iceServers)).toString()
 
         fun detachControl(connection: WsConnection): Boolean {

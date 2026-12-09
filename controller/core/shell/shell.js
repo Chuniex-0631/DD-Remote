@@ -44,7 +44,7 @@
       lanCamera: '打开摄像头', lanImage: '从图片识别',
       lanCameraOpening: '正在打开摄像头…',
       lanImageReading: '正在读取二维码图片…',
-      lanCameraDenied: '请在 macOS「系统设置」的「隐私与安全性 → 摄像头」中允许「DD远程」访问。',
+      lanCameraDenied: '请在 macOS「系统设置」的「隐私与安全性 → 摄像头」中允许 DD远程 访问。',
       lanCameraOff: '无法使用摄像头。也可以选择二维码图片。',
       lanQrInvalid: '没有识别到配对二维码，请重试。',
       lanPairing: '正在核验 Android 设备并配对…',
@@ -97,8 +97,8 @@
       tailApprovalDetail: '请让 Tailscale 网络管理员审批这台控制端。审批通过后，设备列表会自动更新。',
       tailSetup: '两端登录同一个 Tailscale 账号，并在 Android 上开启远程控制。',
       signinOpen: '登录 Tailscale',
-      signinWait: '在浏览器完成授权后，回到「DD远程」。',
-      connect: '连接',
+      signinWait: '在浏览器完成授权后，回到 DD远程。',
+      connect: '连接', connectAnyway: '仍然尝试连接',
       phonesTitle: '我的设备', discoveredTitle: '新发现的 Android 设备',
       newlyFound: '新发现', lastOnline: '上次在线', lastSignedIn: '上次已登录',
       refreshDevices: '刷新设备', pullToRefresh: '松手刷新', refreshingDevices: '正在刷新…',
@@ -113,6 +113,8 @@
       autoRetry: '正在自动重试',
       why1: 'Android 设备首页的远程控制打开了吗？', why2: 'Android 设备联网了吗？', why3: '登录的是同一个 Tailscale 账号吗？',
       whyLan: '两端连接的是同一 Wi‑Fi，且 Android 设备已开启局域网连接吗？',
+      whyTailcat: 'Android 设备上的免登录（Tailcat）还开着吗？两端都能访问公共中继吗？',
+      whyBattery: 'Android 设备上的 DD远程 电池用量设为「不受限制」了吗？省电策略会在设备闲置时断开它。',
       retry: '重试', backToList: '返回设备列表', cancel: '取消',
       pinAlertBar: '安全校验提示',
       pinAlertTitle: n => `${n} 的安全校验码已变化`,
@@ -126,7 +128,7 @@
       pinFirstHint: '请打开 Android 设备上的 DD远程 › 添加设备（或设置 › 关于 › 高级信息），确认“安全校验码”与上方完全一致。',
       pinFirstCancel: '取消并返回', pinFirstTrust: '已核对一致，信任并连接',
       secPostureTitle: '客户端安全保护',
-      secTransportLabel: '传输通道', secTransportVal: '局域网和 Tailscale 加密连接',
+      secTransportLabel: '传输通道', secTransportVal: '局域网、Tailcat 和 Tailscale 加密连接',
       secTransportHint: '配对后优先使用可达的局域网。跨网可使用已通过邀请配对的 Tailcat，或在两端登录同一个 Tailscale 账号。',
       secPinLabel: '身份校验', secPinVal: '每台 Android 设备单独核对安全校验码',
       secPinHint: '第一次连接前要核对安全校验码，配对时与它绑定；之后如果它意外变化，DD远程 会立即拦截并提醒你重新核对。',
@@ -142,7 +144,7 @@
       scReload: '刷新页面', scClipboard: '复制 / 粘贴 / 全选（映射到 Android 设备）',
       scFoot: '控制 Android 设备时，点击左下角的延迟胶囊可直接打开连接状态与线路详情。',
       privIntro: 'DD远程 让你用自己的设备控制自己的 Android 设备。以下是本地保存的内容与数据流向说明。',
-      priv1Title: '账号与数据收集', priv1Body: '局域网和 Tailcat 免登录方式无需账号。使用 Tailscale 账号时，两端登录同一账号。「DD远程」不收集你的画面、操作或个人信息。',
+      priv1Title: '账号与数据收集', priv1Body: '局域网和 Tailcat 免登录方式无需账号。使用 Tailscale 账号时，两端登录同一账号。DD远程 不收集你的画面、操作或个人信息。',
       priv2Title: '设备间端到端加密传输', priv2Body: '画面和操作在 Android 设备与已配对的控制端之间端到端加密传输。',
       priv3Title: '用到的外部网络服务', priv3Body: '跨网连接使用 Tailscale 服务或公共中继来让设备相互找到，服务会处理网络地址。建立直连时，会向公共 STUN 服务器（哔哩哔哩、Cloudflare、Google）查询公网地址，它们看不到画面和操作。应用会从 GitHub 读取发行信息和下载更新包。你可以在「关于」关闭自动检查。',
       priv4Title: '保存在这台设备上的内容', priv4Body: 'Tailscale 登录状态、已信任的安全校验码和配对令牌加密保存在这台设备上；移除信任或退出 Tailscale 登录后立即删除。',
@@ -239,7 +241,7 @@
       tailSetup: 'Sign in to the same Tailscale account on both devices and turn on remote control on Android.',
       signinOpen: 'Sign in to Tailscale',
       signinWait: 'Waiting for authorization in your browser. Return to DD-Remote when it finishes.',
-      connect: 'Connect',
+      connect: 'Connect', connectAnyway: 'Try to connect anyway',
       phonesTitle: 'My devices', discoveredTitle: 'Discovered Android devices',
       newlyFound: 'Newly found', lastOnline: 'Previously online', lastSignedIn: 'Previously signed in',
       refreshDevices: 'Refresh devices', pullToRefresh: 'Release to refresh', refreshingDevices: 'Refreshing…',
@@ -254,6 +256,8 @@
       autoRetry: 'Retrying automatically',
       why1: "Is Remote turned on in the Android device's Home screen?", why2: 'Is the Android device online?', why3: 'Is it signed in to the same Tailscale account?',
       whyLan: 'Are both devices on the same Wi-Fi, with Local network enabled on the Android device?',
+      whyTailcat: 'Does the Android device still have No sign-in (Tailcat) turned on, and can both devices reach the public relay?',
+      whyBattery: 'Is DD-Remote set to Unrestricted battery use on the Android device? Power saving can cut it off while the device is idle.',
       retry: 'Try again', backToList: 'Back to device list', cancel: 'Cancel',
       pinAlertBar: 'Security check',
       pinAlertTitle: n => `${n}'s verification code changed`,
@@ -267,7 +271,7 @@
       pinFirstHint: 'On your Android device, open DD-Remote › Add a device (or Settings › About › Advanced) and confirm that the verification code matches.',
       pinFirstCancel: 'Cancel and go back', pinFirstTrust: 'I verified it — trust and connect',
       secPostureTitle: 'Client security',
-      secTransportLabel: 'Transport', secTransportVal: 'Encrypted local and Tailscale connections',
+      secTransportLabel: 'Transport', secTransportVal: 'Encrypted local, Tailcat and Tailscale connections',
       secTransportHint: 'A reachable local network takes priority. Away from it, use Tailcat after pairing with an invitation, or sign in with the same Tailscale account on both devices.',
       secPinLabel: 'Identity check', secPinVal: 'A verification code for each Android device',
       secPinHint: 'You check the verification code before the first connection, and pairing is bound to it. If it changes unexpectedly, DD-Remote blocks the connection before sending any data and asks you to check again.',
@@ -551,7 +555,9 @@
     b.type = 'button';
     b.dataset.ip = p.ip;
     b.className = 'row' + (p.online || p.discovered ? '' : ' offline');
-    b.disabled = p.cached || !(p.online || p.discovered);
+    // An offline phone stays clickable: the status is only the last check, and trying again rebuilds the
+    // tunnel and, if it still fails, shows what to check on the Android device.
+    b.disabled = !!p.cached;
     b.innerHTML = `<span class="phone-row-art"></span><span class="text"><span class="t-body"></span><span class="t-small"><i class="dot${p.online && !p.cached ? ' ok' : ''}"></i><span></span></span></span>` +
       `<span class="phone-meta-right">${p.ip === last ? `<span class="phone-last">${T.last}</span>` : ''}${!b.disabled ? chevron : ''}</span>`;
     b.querySelector('.phone-row-art').appendChild(artElement(p, false));
@@ -614,8 +620,11 @@
         heroArt.dataset.art = art.className;
         heroArt.replaceChildren(art);
       }
-      $('hero-go').hidden = !lead.online;
+      $('hero-go').hidden = false;
       $('hero-go').disabled = !!lead.cached;
+      $('hero-go').textContent = lead.online ? T.connect : T.connectAnyway;
+      $('hero-go').classList.toggle('primary', !!lead.online);
+      $('hero-go').classList.toggle('secondary', !lead.online);
     }
     const rows = lead ? [] : devices.slice();
     if (iosHome) rows.push(...discovered);
@@ -968,9 +977,18 @@
     if (count) count.textContent = items.length ? T.secPinsCount(items.length) : '';
     empty.hidden = items.length > 0;
     list.hidden = items.length === 0;
+    // Device updates arrive every few seconds; rebuild only when something shown here changed.
+    const signature = JSON.stringify([resolveLang(langPref), items.map(item => {
+      const live = phones.find(p => p.ip === item.ip) || {};
+      return [item.ip, item.pin, item.name, live.displayName, live.model, live.route, phoneInfo[item.ip]?.name];
+    })]);
+    if (list.dataset.rendered === signature) return;
+    list.dataset.rendered = signature;
     list.innerHTML = '';
     for (const item of items) {
-      const displayName = phoneLabel(item);
+      // The pairing record keeps only the network name; the device list knows what the owner calls the phone.
+      const live = phones.find(p => p.ip === item.ip) || {};
+      const displayName = phoneLabel({ ...item, displayName: item.displayName || live.displayName, model: item.model || live.model });
       const code = formatPin(item.pin);
       const row = document.createElement('div');
       row.className = 'pin-row';
@@ -978,7 +996,8 @@
         `<div class="pin-row-code"><span class="pin-code-text"></span><span class="pin-row-actions">` +
         `<button type="button" class="btn-text pin-copy"></button><button type="button" class="btn-text danger-text pin-forget"></button></span></div>`;
       row.querySelector('.t-body').textContent = displayName;
-      row.querySelector('.t-small').textContent = item.ip;
+      // A Tailcat address is a long key-derived IPv6 that tells a person nothing; name the method instead.
+      row.querySelector('.t-small').textContent = live.route === 'accountless' ? T.routes.accountless : item.ip;
       row.querySelector('.pin-code-text').textContent = code;
       const copyBtn = row.querySelector('.pin-copy');
       copyBtn.textContent = T.copy;
@@ -1092,7 +1111,7 @@
   }
 
   // ---- reaching an Android device: the core opens a tunnel, then its page loads in the frame and says hello.
-  const WARN_AFTER = 3, LOAD_MS = 15000;
+  const WARN_AFTER = 2, LOAD_MS = 15000;
   let current = null, currentOrigin = '', routeEndpoint = '', routeRequest = null, routeTimer = 0, dialTry = 1, dialTimer = 0, dialTick = 0, helloed = false;
   let routeNeedsRetry = false;
   let dialGeneration = 0;
@@ -1256,6 +1275,7 @@
     const wasOnline = phones.some(p => p.ip === ip && p.online);
     const oldLAN = new Set(phones.filter(p => p.route === 'lan' && p.discoverable).map(p => p.ip));
     phones = next;
+    renderPins();
     if (lanCodePane()) renderPairingPhones();
     if (cachedPhones.length && pinsLoaded) {
       const received = new Set(next.map(p => p.ip));
@@ -1822,7 +1842,7 @@
     else showPairPane('choice');
   }
   $('add-device-back').addEventListener('click', backFromPairing);
-  $('hero-go')?.addEventListener('click', () => { if (heroLead?.online && !heroLead.cached) connect(heroLead); });
+  $('hero-go')?.addEventListener('click', () => { if (heroLead && !heroLead.cached) connect(heroLead); });
   function closePrefs() {
     togglePrefs(false);
     $(addingDevice ? 'connection-heading' : 'open-prefs').focus();

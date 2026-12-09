@@ -844,7 +844,7 @@ private fun UseCard(uses: List<Item.Use>, live: Set<String>, onOpenUse: (String)
             if (apps.isNotEmpty()) Column(Modifier.padding(top = 6.dp)) {
                 apps.take(MAX_APPS_SHOWN).forEach { AppSummaryRow(it) }
                 if (apps.size > MAX_APPS_SHOWN) Text(
-                    stringResource(R.string.ui_log_more_apps, apps.size - MAX_APPS_SHOWN),
+                    pluralStringResource(R.plurals.ui_log_more_apps, apps.size - MAX_APPS_SHOWN, apps.size - MAX_APPS_SHOWN),
                     style = MaterialTheme.typography.labelSmall,
                     color = Ink.tertiary,
                     modifier = Modifier.padding(start = 30.dp, top = 2.dp),

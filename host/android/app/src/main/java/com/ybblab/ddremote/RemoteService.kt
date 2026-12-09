@@ -57,6 +57,14 @@ class RemoteService : Service() {
             val op = when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> "screen_locked"
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> "screen_unlocked"
+                PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> {
+                    // Leaving Doze: have both tunnels look at the network again instead of waiting for their own poll.
+                    if (!getSystemService(PowerManager::class.java).isDeviceIdleMode) executor.execute {
+                        app.tailnet.networkMayHaveChanged()
+                        app.accountless.networkMayHaveChanged()
+                    }
+                    return
+                }
                 else -> return
             }
             executor.execute {
@@ -74,6 +82,7 @@ class RemoteService : Service() {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
             addAction(Intent.ACTION_USER_PRESENT)
+            addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
         }
         androidx.core.content.ContextCompat.registerReceiver(
             this, screenReceiver, filter, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
@@ -149,16 +158,24 @@ class RemoteService : Service() {
             mainHandler.post { if (!destroyed && !intentionalStop) stopSession(reason = STOP_REASON_NOTIFICATIONS) }
             return
         }
-        if (keepReady) app.tailnet.maintainConnection()
+        app.tailnet.maintainConnection()
         app.accountless.maintainConnection()
         val engine = app.bridge.connectedEngine()
         val currentServer = server
         if (engine == null) {
             sessionEngine = null
-            currentServer?.reportEngineRecovery()
+            // Without the engine there is no picture, but the server and the tunnels still come up, so a paired
+            // controller finds this phone and says why there is no picture instead of showing it offline.
+            (currentServer ?: openServer())?.reportEngineRecovery()
+            val now = SystemClock.elapsedRealtime()
+            if (engineMissingSince == 0L) engineMissingSince = now
+            // A short restart of the engine is not worth a notice; missing access or a long wait is.
+            showWaitingForEngine(!app.accessController.state.value.ready || now - engineMissingSince > ENGINE_NOTICE_MS)
             retryMissingEngine()
             return
         }
+        engineMissingSince = 0L
+        showWaitingForEngine(false)
         nextEngineLaunchAt = 0L
         try {
             if (currentServer != null && sessionEngine === engine) {
@@ -181,42 +198,7 @@ class RemoteService : Service() {
             synchronized(serverLock) {
                 if (destroyed || intentionalStop) return
                 if (currentServer == null) {
-                    val replacement = RemoteHttpServer(
-                        context = applicationContext,
-                        bridge = app.bridge,
-                        trust = app.trust,
-                        lock = app.lock,
-                        log = app.connectionLog,
-                        appPolicy = app.appPolicy,
-                        rtcTransport = app.rtc,
-                        bridgeSecret = app.bridgeSecret,
-                        accountless = app.accountless,
-                        onActiveControllersChanged = { names -> mainHandler.post { controllersChanged(names) } },
-                        onControllerConnected = {
-                            mainHandler.post {
-                                if (!destroyed && !intentionalStop) {
-                                    armStandby()
-                                    updateNotification()
-                                }
-                            }
-                        },
-                    )
-                    try {
-                        replacement.start()
-                    } catch (error: Exception) {
-                        replacement.close()
-                        throw error
-                    }
-                    server = replacement
-                    mainHandler.post {
-                        if (!destroyed && !intentionalStop) {
-                            app.lan.attach(replacement)
-                            app.accountless.start()
-                        }
-                    }
-                    current = replacement
-                    startedAtMs = System.currentTimeMillis()
-                    app.connectionLog.append(ConnectionLog.Type.SERVICE_START)
+                    checkNotNull(openServer()) { "Remote server unavailable" }
                 } else {
                     if (currentServer.hasActiveControllers()) {
                         check(currentServer.ensureDisplayReady(allowDuringRecovery = true)) { "Virtual screen unavailable" }
@@ -238,6 +220,61 @@ class RemoteService : Service() {
         }
     }
 
+    @Volatile private var waitingForEngine = false
+    private var engineMissingSince = 0L
+
+    /** The notification says when the session runs without its engine, so the owner knows to open the app. */
+    private fun showWaitingForEngine(waiting: Boolean) {
+        if (waitingForEngine == waiting) return
+        waitingForEngine = waiting
+        mainHandler.post { updateNotification() }
+    }
+
+    /** Starts the phone's server, its Wi-Fi discovery and the accountless tunnel. Null when it could not start. */
+    private fun openServer(): RemoteHttpServer? = synchronized(serverLock) {
+        if (destroyed || intentionalStop) return null
+        server?.let { return it }
+        val replacement = RemoteHttpServer(
+            context = applicationContext,
+            bridge = app.bridge,
+            trust = app.trust,
+            lock = app.lock,
+            log = app.connectionLog,
+            appPolicy = app.appPolicy,
+            rtcTransport = app.rtc,
+            bridgeSecret = app.bridgeSecret,
+            accountless = app.accountless,
+            engineNeedsAccess = { !app.accessController.state.value.ready },
+            onActiveControllersChanged = { names -> mainHandler.post { controllersChanged(names) } },
+            onControllerConnected = {
+                mainHandler.post {
+                    if (!destroyed && !intentionalStop) {
+                        armStandby()
+                        updateNotification()
+                    }
+                }
+            },
+        )
+        try {
+            replacement.start()
+        } catch (error: Exception) {
+            replacement.close()
+            android.util.Log.w("DDRemote", "Could not start the remote server", error)
+            return null
+        }
+        server = replacement
+        mainHandler.post {
+            if (!destroyed && !intentionalStop) {
+                app.lan.attach(replacement)
+                app.accountless.start()
+            }
+        }
+        current = replacement
+        startedAtMs = System.currentTimeMillis()
+        app.connectionLog.append(ConnectionLog.Type.SERVICE_START)
+        replacement
+    }
+
     private fun retryMissingEngine() {
         val now = SystemClock.elapsedRealtime()
         if (nextEngineLaunchAt == 0L) {
@@ -245,11 +282,16 @@ class RemoteService : Service() {
             nextEngineLaunchAt = now + SUPERVISOR_GRACE_MS
             return
         }
-        if (now < nextEngineLaunchAt || engineLaunch?.isActive == true || !app.accessController.state.value.ready) return
+        if (now < nextEngineLaunchAt || engineLaunch?.isActive == true) return
         nextEngineLaunchAt = now + ENGINE_LAUNCH_RETRY_MS
+        // Try even while access looks unavailable: the session now runs without its engine, and nothing else
+        // rechecks access in the background, so this is how the picture comes back once the owner restores it.
         engineLaunch = engineScope.launch {
             try {
-                if (!app.sessions.launchEngine()) android.util.Log.w("DDRemote", "Configured shell could not restart the engine")
+                if (!app.sessions.launchEngine()) {
+                    android.util.Log.w("DDRemote", "Configured shell could not restart the engine")
+                    app.accessController.refresh()
+                }
             } catch (error: kotlinx.coroutines.CancellationException) {
                 throw error
             } catch (error: Exception) {
@@ -340,6 +382,7 @@ class RemoteService : Service() {
         )
         val controllers = activeControllers
         val body = when {
+            waitingForEngine -> getString(R.string.notification_needs_engine)
             controllers.isNotEmpty() -> getString(R.string.notification_connected, controllers.joinToString(", "))
             else -> getString(R.string.notification_waiting)
         }
@@ -437,6 +480,7 @@ class RemoteService : Service() {
         private const val NOTIFICATION_ID = 8420
         private const val SUPERVISOR_GRACE_MS = 8_000L
         private const val ENGINE_LAUNCH_RETRY_MS = 20_000L
+        private const val ENGINE_NOTICE_MS = 30_000L
         @Volatile var state = State.IDLE
         /** When the running session started, for the elapsed time on the phone's screen. */
         @Volatile var startedAtMs = 0L

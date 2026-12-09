@@ -67,13 +67,16 @@ fun SettingsScreen(
     val tailnet by app.tailnet.state.collectAsStateWithLifecycle()
     val accountless by app.accountless.state.collectAsStateWithLifecycle()
     val lan by app.lan.state.collectAsStateWithLifecycle()
+    // Every method that is on, so a phone reachable on the local network and across networks says both.
+    val methodsOn = listOfNotNull(
+        if (lan.enabled) stringResource(R.string.ui_settings_lan_label) else null,
+        if (app.accountless.enabled) stringResource(R.string.ui_settings_tailcat_label) else null,
+        if (app.tailnet.enabled) stringResource(R.string.ui_settings_tailscale_label) else null,
+    )
     val connectionSummary = when {
-        tailnet.status == TailnetState.Status.RUNNING -> stringResource(R.string.ui_route_tailnet)
         tailnet.status == TailnetState.Status.NEEDS_LOGIN -> stringResource(R.string.ui_tailnet_needs_login)
-        app.tailnet.enabled -> stringResource(R.string.ui_route_tailnet)
-        app.accountless.enabled -> stringResource(R.string.ui_settings_tailcat_label)
-        lan.enabled -> stringResource(R.string.ui_settings_lan_label)
-        else -> stringResource(R.string.ui_setup_connection_off)
+        methodsOn.isEmpty() -> stringResource(R.string.ui_setup_connection_off)
+        else -> methodsOn.joinToString(" · ")
     }
     val connectionDot = when {
         tailnet.status == TailnetState.Status.RUNNING || accountless.status == TailnetState.Status.RUNNING -> Ink.live

@@ -42,7 +42,7 @@
               <h2 id="hero-title" class="hero-title"></h2>
               <p class="hero-status"><i id="hero-dot" class="hero-dot" aria-hidden="true"></i><span id="hero-status"></span></p>
             </div>
-            <button id="hero-go" class="btn primary hero-go" type="button" data-t="connect" hidden>Connect</button>
+            <button id="hero-go" class="btn primary hero-go" type="button" hidden>Connect</button>
           </div>
           <div id="phone-list" hidden></div>
           <div id="discovered-phones" class="device-discovery" hidden>
@@ -502,7 +502,8 @@
           <div id="dial-why-remote" class="row no-tile"><span class="text"><span class="t-body" data-t="why1">Is Remote turned on in the Android device's Home screen?</span></span></div>
           <div class="row no-tile"><span class="text"><span class="t-body" data-t="why2">Is the Android device online?</span></span></div>
           <div id="dial-why-tail" class="row no-tile"><span class="text"><span class="t-body" data-t="why3">Is it signed in to the same Tailscale account?</span></span></div>
-          <div id="dial-why-accountless" class="row no-tile" hidden><span class="text"><span class="t-body" data-t="accountlessRelayHint">Check that remote without sign-in is enabled on the Android device and both devices can reach the public relay.</span></span></div>
+          <div id="dial-why-accountless" class="row no-tile" hidden><span class="text"><span class="t-body" data-t="whyTailcat">Does the Android device still have No sign-in (Tailcat) turned on, and can both devices reach the public relay?</span></span></div>
+          <div class="row no-tile"><span class="text"><span class="t-body" data-t="whyBattery">Is DD-Remote set to Unrestricted battery use on the Android device? Power saving can cut it off while the device is idle.</span></span></div>
           <div id="dial-why-lan" class="row no-tile" hidden><span class="text"><span class="t-body" data-t="whyLan">Are both devices on the same Wi-Fi, with Local network enabled on the Android device?</span></span></div>
         </div>
         <div id="dial-actions" class="actions" hidden>

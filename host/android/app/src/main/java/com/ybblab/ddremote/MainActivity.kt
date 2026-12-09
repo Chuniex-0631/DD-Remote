@@ -162,7 +162,11 @@ class MainActivity : ComponentActivity() {
                             onDone = {
                                 if (passwordSet) {
                                     finishSetup()
-                                    if (NotificationGate.ready(app)) { app.sessions.retry(); push("add") }
+                                    if (NotificationGate.ready(app)) {
+                                        // Finishing setup is the owner turning remote on, so the pairing that follows works right away.
+                                        app.sessions.setEnabled(true)
+                                        push("add")
+                                    }
                                 } else setupPage = 3
                             })
                     }

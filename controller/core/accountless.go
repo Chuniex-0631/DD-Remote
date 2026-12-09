@@ -42,8 +42,13 @@ type accountlessStore struct {
 	box     *sealBox
 	peers   map[string]accountlessPeer
 	clients map[string]*tailcat.Client
+	misses  map[string]int // Failed presence checks in a row of the current client.
 	closed  bool
 }
+
+// presenceMissLimit is how many presence checks in a row may fail before the client is rebuilt. A client that
+// keeps failing is usually stuck on sockets or a relay session from before a sleep or a phone restart.
+const presenceMissLimit = 3
 
 func openAccountlessStore(dir string, secret []byte, hub *hub) (*accountlessStore, error) {
 	box, err := newSealBox(secret, "accountless-devices")
@@ -51,7 +56,8 @@ func openAccountlessStore(dir string, secret []byte, hub *hub) (*accountlessStor
 		return nil, err
 	}
 	s := &accountlessStore{hub: hub, file: filepath.Join(dir, "accountless.sealed"), box: box,
-		peers: map[string]accountlessPeer{}, clients: map[string]*tailcat.Client{}}
+		peers: map[string]accountlessPeer{}, clients: map[string]*tailcat.Client{},
+		misses: map[string]int{}}
 	data, err := os.ReadFile(s.file)
 	if errors.Is(err, os.ErrNotExist) {
 		return s, nil
@@ -109,6 +115,7 @@ func (s *accountlessStore) client(id string) (*tailcat.Client, error) {
 	if client == nil {
 		client = &tailcat.Client{Server: peer.Addr, Key: peer.Key, Logf: func(string, ...any) {}}
 		s.clients[id] = client
+		delete(s.misses, id)
 	}
 	return client, nil
 }
@@ -154,6 +161,12 @@ func (s *accountlessStore) dialPresence(ctx context.Context, id string, port uin
 	if err != nil {
 		return nil, err
 	}
+	conn, err := presenceDial(ctx, client, port)
+	s.notePresence(id, client, err == nil)
+	return conn, err
+}
+
+func presenceDial(ctx context.Context, client *tailcat.Client, port uint16) (net.Conn, error) {
 	attempt, cancel := context.WithTimeout(ctx, 2*time.Second)
 	conn, err := client.DialTCPPort(attempt, port)
 	cancel()
@@ -165,6 +178,31 @@ func (s *accountlessStore) dialPresence(ctx context.Context, id string, port uin
 		return nil, err
 	}
 	return client.DialTCPPort(ctx, port)
+}
+
+// notePresence counts failed presence checks per client and drops a client after presenceMissLimit in a row,
+// so a phone that comes back is found again without the owner restarting the app.
+func (s *accountlessStore) notePresence(id string, client *tailcat.Client, ok bool) {
+	s.mu.Lock()
+	if s.clients[id] != client {
+		s.mu.Unlock()
+		return
+	}
+	if ok {
+		delete(s.misses, id)
+		s.mu.Unlock()
+		return
+	}
+	s.misses[id]++
+	if s.misses[id] < presenceMissLimit {
+		s.mu.Unlock()
+		return
+	}
+	delete(s.misses, id)
+	delete(s.clients, id)
+	s.hub.setTailcatPath(id, "")
+	s.mu.Unlock()
+	_ = client.Close()
 }
 
 func (s *accountlessStore) probePath(ctx context.Context, id string) {

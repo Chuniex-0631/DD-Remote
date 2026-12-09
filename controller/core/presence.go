@@ -17,6 +17,17 @@ import (
 
 const presenceLease = 15 * time.Second
 
+// markPresent counts a phone as online now, as one that just answered pairing, without waiting for the next round.
+func (h *hub) markPresent(ip string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.presence == nil {
+		h.presence = make(map[string]time.Time)
+	}
+	h.presence[ip] = time.Now().Add(presenceLease)
+	h.publishSnapshotLocked()
+}
+
 func (h *hub) watchPresence(ctx context.Context, check func(context.Context, string) bool) {
 	var refresh chan struct{}
 	for ctx.Err() == nil {
@@ -45,6 +56,13 @@ func (h *hub) watchPresence(ctx context.Context, check func(context.Context, str
 
 		h.mu.Lock()
 		now := time.Now()
+		// In the background, one slow check over a relay must not flip a phone offline: it keeps its lease until
+		// the lease runs out. A refresh the owner asked for shows what the phones answer now.
+		for _, p := range candidates {
+			if _, ok := next[p.IP]; !ok && refresh == nil && now.Before(h.presence[p.IP]) {
+				next[p.IP] = h.presence[p.IP]
+			}
+		}
 		changed := !maps.EqualFunc(h.presence, next, func(old, _ time.Time) bool { return now.Before(old) })
 		h.presence = next
 		if changed {

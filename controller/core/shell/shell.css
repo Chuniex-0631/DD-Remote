@@ -236,6 +236,8 @@ body{background:var(--canvas);color:var(--ink);font:13.5px/19px var(--sans);-web
 .dial-box{width:min(316px,100%);display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px}
 .dial-box .spinner,.dial-box .tile.lg{margin-bottom:8px}
 .dial-box .why{width:100%;margin-top:16px;text-align:left}
+/* Each check is a full question; let it wrap instead of cutting off the part that matters. */
+.dial-box .why .row .text .t-body{white-space:normal}
 .dial-box .actions{width:100%;padding-top:16px}
 .dial-cancel{position:absolute;bottom:22px}
 

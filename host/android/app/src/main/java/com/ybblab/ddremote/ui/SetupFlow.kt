@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -318,22 +319,22 @@ fun ConnectionSetupScreen(app: RemoteApp, onBack: () -> Unit, onNext: () -> Unit
                         StepHeader(stringResource(R.string.ui_remote_step_title), stringResource(R.string.ui_setup_connection_desc))
                         Card {
                             SetupOption(stringResource(R.string.lan_title), stringResource(R.string.ui_setup_lan_desc),
-                                RemoteIcons.Network, { selected = SetupConnection.LAN },
+                                RemoteIcons.Wifi, { selected = SetupConnection.LAN },
                                 stringResource(if (lan.enabled) R.string.ui_setup_connection_on else R.string.ui_setup_connection_off))
-                            SettingDivider()
-                            SetupOption(stringResource(R.string.ui_setup_tailscale_title), stringResource(R.string.ui_setup_tailscale_desc),
-                                RemoteIcons.Globe, { selected = SetupConnection.TAILSCALE }, tailnetStatusText(tailnet, app.tailnet.enabled))
                             SettingDivider()
                             SetupOption(stringResource(R.string.accountless_title), stringResource(R.string.ui_setup_tailcat_short),
                                 RemoteIcons.Link, { selected = SetupConnection.TAILCAT },
                                 stringResource(if (betaEnabled) R.string.ui_setup_connection_on else R.string.ui_setup_connection_off))
+                            SettingDivider()
+                            SetupOption(stringResource(R.string.ui_setup_tailscale_title), stringResource(R.string.ui_setup_tailscale_desc),
+                                RemoteIcons.Globe, { selected = SetupConnection.TAILSCALE }, tailnetStatusText(tailnet, app.tailnet.enabled))
                         }
                         SetupFooter(stringResource(R.string.ui_setup_connection_skip_note))
                     }
                     SetupConnection.LAN -> {
                         StepHeader(stringResource(R.string.lan_title), stringResource(R.string.lan_scope))
                         Card {
-                            SettingRow(RemoteIcons.Network, stringResource(R.string.lan_title)) {
+                            SettingRow(RemoteIcons.Wifi, stringResource(R.string.lan_title)) {
                                 RemoteSwitch(lan.enabled, onCheckedChange = { enabled ->
                                     app.lan.setEnabled(enabled)
                                     lanUnavailable = enabled && !app.lan.state.value.enabled
@@ -370,9 +371,9 @@ fun ConnectionSetupScreen(app: RemoteApp, onBack: () -> Unit, onNext: () -> Unit
                         if (betaEnabled || !app.accountless.available) SetupFooter(stringResource(status))
                         SetupGroupTitle(stringResource(R.string.ui_setup_tailcat_how), Modifier.padding(top = 20.dp))
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            NumberedLine(1, stringResource(R.string.accountless_note))
-                            NumberedLine(2, stringResource(R.string.ui_setup_tailcat_direct))
-                            NumberedLine(3, stringResource(R.string.ui_setup_tailcat_relay))
+                            // The header above already says what Tailcat is; the steps say how it connects.
+                            NumberedLine(1, stringResource(R.string.ui_setup_tailcat_direct))
+                            NumberedLine(2, stringResource(R.string.ui_setup_tailcat_relay))
                         }
                     }
                 }
@@ -556,8 +557,10 @@ fun ReadyScreen(onBack: () -> Unit, onOpenApps: () -> Unit, onDone: () -> Unit) 
             StepHeader(stringResource(R.string.ui_ready_title), stringResource(R.string.ui_ready_desc))
             SetupGroupTitle(stringResource(R.string.ui_setup_optional))
             Card {
+                // A new phone allows no app yet, so the controller would open on an empty desktop: say so here.
+                val app = LocalContext.current.applicationContext as RemoteApp
                 SetupOption(stringResource(R.string.ui_apps_row), stringResource(R.string.ui_setup_apps_desc),
-                    RemoteIcons.Apps, onClick = onOpenApps)
+                    RemoteIcons.Apps, onClick = onOpenApps, status = appsScope(app))
                 SettingDivider()
                 val context = LocalContext.current
                 SetupOption(stringResource(R.string.ui_setup_keyboard_name), stringResource(R.string.ui_setup_keyboard_desc),
@@ -577,7 +580,9 @@ fun ReadyScreen(onBack: () -> Unit, onOpenApps: () -> Unit, onDone: () -> Unit) 
 @Composable
 internal fun appsScope(app: RemoteApp): String =
     if (app.appPolicy.allowsAll()) stringResource(R.string.ui_apps_all_count)
-    else stringResource(R.string.ui_apps_count, app.appPolicy.allowedPackages().size)
+    else app.appPolicy.allowedPackages().size.let {
+        if (it == 0) stringResource(R.string.ui_apps_none) else pluralStringResource(R.plurals.ui_apps_count, it, it)
+    }
 
 /** A round coloured dot telling a state: green for working, amber for attention, grey for off. */
 @Composable

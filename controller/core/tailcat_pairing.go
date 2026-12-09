@@ -225,5 +225,6 @@ func (ps *proxySet) saveTailcatPairing(pin string, identity key.NodePrivate, rep
 		return phone{}, err
 	}
 	ps.hub.rememberAccountless(p)
+	ps.hub.markPresent(p.IP)
 	return p, nil
 }
