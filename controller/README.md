@@ -1,6 +1,6 @@
 # Controllers
 
-Every controller shows the same two kinds of page and runs the same core, so the look, the behaviour and the
+The five native controllers show the same two kinds of page and run the same core, so the look, the behaviour and the
 networking are written once:
 
 - `web/`: the controller page (the phone's picture, the bar, settings). The phone serves it, built into the host app.
@@ -21,6 +21,10 @@ that web view to the core's loopback pages and phone tunnels, and does the few t
 | `linux/` | Linux with GTK 3 | C, WebKitGTK 4.1 | program | built in CI |
 | `android/` | Android 8+ | Kotlin, WebView | library | runs on emulators to sign-in |
 | `ios/` | iOS and iPadOS 16+ | Swift, WKWebView | library | runs in the Simulator to sign-in |
+
+The [standalone browser controller](browser/README.md) runs the shared control page in a browser tab.
+Its Node.js gateway connects to explicitly configured Android hosts over verified TLS. It can serve the
+local browser over loopback or other devices over HTTPS. The Android host and native apps use the same wire protocol.
 
 ## The bridge between the pages and the window
 
