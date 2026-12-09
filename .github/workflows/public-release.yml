@@ -1,0 +1,321 @@
+# SPDX-FileCopyrightText: 2026 ybblab
+# SPDX-License-Identifier: Apache-2.0
+#
+# Prepares a release draft from the reviewed commit tagged in the public repository and builds the signed Android host and
+# controller and the macOS, Windows and Linux controllers with scripts/dist.sh, and attaches them with SHA256SUMS
+# and release.json to a draft. Build attestations can be enabled on supported GitHub plans.
+# It never publishes; a maintainer reviews and publishes the draft by hand.
+name: Build release packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to release, for example v0.1.0"
+        required: true
+      revision:
+        description: "Reviewed 40-character commit SHA in the public repository"
+        required: true
+      build_only:
+        description: "Build all packages for verification without desktop distribution signing or a GitHub Release"
+        type: boolean
+        default: true
+      self_signed:
+        description: "Use the ybblab desktop certificate in a build-only run"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag }}-${{ inputs.build_only && 'verification' || 'distribution' }}
+
+jobs:
+  linux:
+    strategy:
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ybblab/DD-Remote
+          ref: ${{ inputs.build_only && inputs.revision || format('refs/tags/{0}', inputs.tag) }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the reviewed revision is on public main
+        env:
+          REVIEWED_REVISION: ${{ inputs.revision }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$REVIEWED_REVISION"
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: controller/core/go.mod
+      - name: GTK and WebKitGTK
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: Build the Linux controller
+        id: linux_package
+        env:
+          RELEASE_ARCH: ${{ matrix.arch }}
+        run: |
+          scripts/dist.sh linux
+          version=$(tr -d '[:space:]' < VERSION)
+          file="dist/$version/DD-Remote-Controller-$version-linux-$RELEASE_ARCH.tar.gz"
+          test -s "$file"
+          echo "file=$file" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: ${{ steps.linux_package.outputs.file }}
+          if-no-files-found: error
+
+  build:
+    needs: linux
+    runs-on: macos-26
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ybblab/DD-Remote
+          ref: ${{ inputs.build_only && inputs.revision || format('refs/tags/{0}', inputs.tag) }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the reviewed revision is on public main
+        env:
+          REVIEWED_REVISION: ${{ inputs.revision }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$REVIEWED_REVISION"
+          git merge-base --is-ancestor HEAD refs/remotes/origin/main
+      - name: Tag matches VERSION
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          BUILD_ONLY: ${{ inputs.build_only }}
+          SELF_SIGNED: ${{ inputs.self_signed }}
+        run: |
+          test "$SELF_SIGNED" != true || test "$BUILD_ONLY" = true
+          version=$(tr -d '[:space:]' < VERSION)
+          test "$RELEASE_TAG" = "v$version" || { echo "tag $RELEASE_TAG does not match VERSION $version"; exit 1; }
+          case "$version" in *-dev*) echo "VERSION $version is a development version"; exit 1 ;; esac
+          host_code=$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' host/android/app/build.gradle.kts | head -1)
+          ctrl_code=$(sed -n 's/.*versionCode = \([0-9][0-9]*\).*/\1/p' controller/android/app/build.gradle.kts | head -1)
+          test -n "$host_code" && test "$host_code" = "$ctrl_code" || { echo "versionCode mismatch: host=$host_code controller=$ctrl_code"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          packages: platform-tools
+      - name: Install the NDK the build pins
+        run: |
+          sdkmanager --install "ndk;28.2.13676358" "cmake;3.22.1"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: controller/core/go.mod
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4
+        with:
+          dotnet-version: "10.0.x"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: linux-*
+          merge-multiple: true
+          path: dist/${{ env.VERSION }}
+      - name: Install desktop packaging tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: brew install osslsigncode makensis
+      - name: Signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$KEYSTORE_BASE64"
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          echo "DDREMOTE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      - name: Prepare desktop signing
+        if: ${{ !inputs.build_only }}
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_SIGNING_P12_BASE64 }}
+          MACOS_PASSWORD: ${{ secrets.MACOS_SIGNING_PASSWORD }}
+          APPLE_NOTARY_KEY: ${{ secrets.MACOS_NOTARY_KEY_BASE64 }}
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          WINDOWS_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
+        run: |
+          test -n "$MACOS_CERTIFICATE" && test -n "$MACOS_PASSWORD" && test -n "$APPLE_NOTARY_KEY" && test -n "$WINDOWS_CERTIFICATE" && test -n "$WINDOWS_PASSWORD"
+          umask 077
+          dir="$RUNNER_TEMP/ddremote-signing"
+          mkdir "$dir"
+          printf '%s' "$MACOS_CERTIFICATE" | base64 --decode > "$dir/mac.p12"
+          printf '%s' "$APPLE_NOTARY_KEY" | base64 --decode > "$dir/notary.p8"
+          printf '%s' "$WINDOWS_CERTIFICATE" | base64 --decode > "$dir/windows.pfx"
+          printf '%s\n' "$WINDOWS_PASSWORD" > "$dir/windows-password"
+          keychain="$dir/release.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$dir/mac.p12" -k "$keychain" -P "$MACOS_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          {
+            echo "DDREMOTE_MACOS_NOTARY_KEY=$dir/notary.p8"
+            echo "DDREMOTE_WINDOWS_PFX=$dir/windows.pfx"
+            echo "DDREMOTE_WINDOWS_PASSWORD_FILE=$dir/windows-password"
+          } >> "$GITHUB_ENV"
+      - name: Prepare ybblab desktop signing
+        if: ${{ inputs.build_only && inputs.self_signed }}
+        env:
+          RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          CERTIFICATE_P12: ${{ secrets.DESKTOP_SIGNING_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.DESKTOP_SIGNING_PASSWORD }}
+          EXPECTED_SHA256: ${{ vars.DESKTOP_SIGNING_CERT_SHA256 }}
+        run: |
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          test -n "$CERTIFICATE_P12" && test -n "$CERTIFICATE_PASSWORD" && test -n "$EXPECTED_SHA256"
+          umask 077
+          dir="$RUNNER_TEMP/ddremote-signing"
+          mkdir "$dir"
+          printf '%s' "$CERTIFICATE_P12" | base64 --decode > "$dir/ybblab.p12"
+          printf '%s\n' "$CERTIFICATE_PASSWORD" > "$dir/windows-password"
+          openssl pkcs12 -in "$dir/ybblab.p12" -clcerts -nokeys -passin "file:$dir/windows-password" |
+            openssl x509 -out "$dir/ybblab.pem"
+          digest=$(openssl x509 -in "$dir/ybblab.pem" -outform DER | shasum -a 256 | awk '{print $1}')
+          test "$digest" = "$EXPECTED_SHA256"
+          keychain="$dir/release.keychain-db"
+          password=$(openssl rand -hex 32)
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$dir/ybblab.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign -k /Library/Keychains/System.keychain "$dir/ybblab.pem"
+          {
+            echo "DDREMOTE_DESKTOP_SELF_SIGNED_CERT=$dir/ybblab.pem"
+            echo "DDREMOTE_WINDOWS_PFX=$dir/ybblab.p12"
+            echo "DDREMOTE_WINDOWS_PASSWORD_FILE=$dir/windows-password"
+            echo "DESKTOP_SIGNING_CERT_SHA256=$digest"
+          } >> "$GITHUB_ENV"
+      - name: Build release files
+        id: package_all
+        env:
+          BUILD_ONLY: ${{ inputs.build_only }}
+          SELF_SIGNED: ${{ inputs.self_signed }}
+          DDREMOTE_KEYSTORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          DDREMOTE_KEY_ALIAS: ${{ secrets.SIGNING_ALIAS }}
+          DDREMOTE_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+          DDREMOTE_MACOS_IDENTITY: ${{ vars.MACOS_SIGNING_IDENTITY }}
+          DDREMOTE_MACOS_NOTARY_KEY_ID: ${{ vars.MACOS_NOTARY_KEY_ID }}
+          DDREMOTE_MACOS_NOTARY_ISSUER: ${{ vars.MACOS_NOTARY_ISSUER }}
+          DDREMOTE_WINDOWS_CERT_SHA256: ${{ vars.WINDOWS_SIGNING_CERT_SHA256 }}
+          DDREMOTE_WINDOWS_TIMESTAMP_URL: ${{ vars.WINDOWS_TIMESTAMP_URL }}
+        run: |
+          if [ "$SELF_SIGNED" = true ]; then
+            export DDREMOTE_MACOS_IDENTITY=ybblab
+            export DDREMOTE_WINDOWS_CERT_SHA256="$DESKTOP_SIGNING_CERT_SHA256"
+          elif [ "$BUILD_ONLY" = true ]; then
+            unset DDREMOTE_MACOS_IDENTITY
+          else
+            test -n "$DDREMOTE_MACOS_IDENTITY" && test "$DDREMOTE_MACOS_IDENTITY" != "-"
+          fi
+          scripts/dist.sh all
+      - name: Delete signing files
+        if: always()
+        run: |
+          dir="$RUNNER_TEMP/ddremote-signing"
+          # The GitHub-hosted VM is discarded after this job, including its temporary certificate trust settings.
+          rm -f "$RUNNER_TEMP/release.jks" "$dir/release.keychain-db" "$dir/mac.p12" "$dir/notary.p8" \
+            "$dir/windows.pfx" "$dir/windows-password" "$dir/ybblab.p12" "$dir/ybblab.pem"
+      - name: Check both Android signing certificates
+        env:
+          EXPECTED: ${{ vars.SIGNING_CERT_SHA256 }}
+        run: |
+          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          expected=$(printf '%s' "$EXPECTED" | tr 'A-F' 'a-f' | tr -d ':')
+          test -n "$expected"
+          for role in Host Controller; do
+            apk="dist/$VERSION/DD-Remote-$role-$VERSION-android.apk"
+            # Host has minSdk 33, where apksigner only evaluates v3 by default; pass min-sdk 24 to verify both v2 and v3.
+            signatures=$("$apksigner" verify --min-sdk-version 24 --verbose --print-certs "$apk")
+            printf '%s\n' "$signatures" | grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" || { echo "Missing v2 signature on $apk"; exit 1; }
+            printf '%s\n' "$signatures" | grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" || { echo "Missing v3 signature on $apk"; exit 1; }
+            digests=$(printf '%s\n' "$signatures" | sed -n 's/.*certificate SHA-256 digest: //p')
+            test "$(printf '%s\n' "$digests" | wc -l | tr -d ' ')" = "1" || { echo "Unexpected signer count for $apk"; exit 1; }
+            test "$digests" = "$expected" || { echo "Unexpected certificate for $apk"; exit 1; }
+          done
+      - name: Verify the update manifest covers all release assets
+        run: |
+          cd "dist/$VERSION"
+          shasum -a 256 -c SHA256SUMS
+          jq -e '.assets | length == 7' release.json
+          for suffix in android.apk macos-universal.dmg windows-x64.exe linux-x86_64.tar.gz linux-aarch64.tar.gz ios.ipa; do
+            asset="DD-Remote-Controller-$VERSION-$suffix"
+            test -s "$asset"
+            jq -e --arg name "$asset" '.assets[$name] != null' release.json
+          done
+          jq -e --arg name "DD-Remote-Host-$VERSION-android.apk" '.assets[$name] != null' release.json
+      - name: Upload packages for verification
+        if: ${{ success() && inputs.build_only }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: DD-Remote-${{ env.VERSION }}-verification
+          path: dist/${{ env.VERSION }}/*
+          if-no-files-found: error
+      - name: Record the exact release source
+        if: ${{ !inputs.build_only && vars.RELEASE_ARTIFACT_ATTESTATIONS == 'true' }}
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          jq -n --arg repository "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --arg publicRepository "$GITHUB_SERVER_URL/ybblab/DD-Remote" \
+            --arg revision "$(git rev-parse HEAD)" --arg tag "$RELEASE_TAG" \
+            --arg workflow "$GITHUB_WORKFLOW_REF" \
+            --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
+            '{
+              buildDefinition: {
+                buildType: ($repository + "/blob/main/.github/workflows/release.yml"),
+                externalParameters: {tag: $tag},
+                resolvedDependencies: [{uri: ("git+" + $publicRepository + "@refs/tags/" + $tag), digest: {gitCommit: $revision}}]
+              },
+              runDetails: {builder: {id: $workflow}, metadata: {invocationId: $run}}
+            }' > "$RUNNER_TEMP/release-provenance.json"
+      - name: Attest the release artifacts
+        if: ${{ !inputs.build_only && vars.RELEASE_ARTIFACT_ATTESTATIONS == 'true' }}
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: dist/${{ env.VERSION }}/*
+          predicate-type: https://slsa.dev/provenance/v1
+          predicate-path: ${{ runner.temp }}/release-provenance.json
+      - name: Create the draft
+        if: ${{ !inputs.build_only }}
+        env:
+          # The release environment must supply a token scoped to public repository releases.
+          GH_TOKEN: ${{ secrets.PUBLIC_RELEASE_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          SIGNING_CERT_SHA256: ${{ vars.SIGNING_CERT_SHA256 }}
+        run: |
+          flags=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
+          test "$(git ls-remote "https://github.com/ybblab/DD-Remote.git" "refs/tags/$RELEASE_TAG^{}" "refs/tags/$RELEASE_TAG" |
+            awk '$2 ~ /\^\{\}$/ { peeled=$1 } { base=$1 } END { print peeled ? peeled : base }')" = "$(git rev-parse HEAD)"
+          directory="dist/$VERSION"
+          assets=("$directory/SHA256SUMS" "$directory/release.json")
+          while IFS= read -r name; do assets+=("$directory/$name"); done < <(jq -r '.assets | keys[]' "$directory/release.json")
+          # Public, so anyone can check that an APK they got elsewhere is the official build.
+          digest=$(printf '%s' "$SIGNING_CERT_SHA256" | tr 'A-F' 'a-f' | tr -d ':')
+          printf '%s\n' "Android signing certificate SHA-256 / Android 签名证书 SHA-256:" "" "\`$digest\`" \
+            "" "Check an APK with / 核对方法: \`apksigner verify --print-certs <file>.apk\`" > "$RUNNER_TEMP/notes.md"
+          gh release create "$RELEASE_TAG" --repo ybblab/DD-Remote --draft --verify-tag --title "$RELEASE_TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}" "${assets[@]}"
