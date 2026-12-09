@@ -56,6 +56,16 @@
 1. 从 [Releases](https://github.com/ybblab/DD-Remote/releases) 下载。被控设备装 `Host`（Android 13+），操作设备装 `Controller`。新版 Android APK 需要 64 位 Android 系统。
 2. 按[官网指南](https://dd-remote.ybblab.com/download/)完成授权与配对（iOS 需[自签安装](docs/zh-CN/ios-install.md)）
 
+### 用浏览器控制
+
+在与手机同一 Wi-Fi 的电脑上安装 Node.js 22 或更高版本，在本仓库根目录运行以下命令。将示例 IP 换成被控手机的局域网地址。
+
+```sh
+node controller/browser/server.mjs --phone 192.168.1.23
+```
+
+在电脑浏览器打开终端显示的完整链接，在手机「添加设备」中选择局域网配对。核对安全校验码后，输入六位配对码和访问密码，即可进入虚拟桌面。手机、平板从另一台设备访问网关时使用 HTTPS。多设备配置和 HTTPS 启动示例见[网页控制端指南](controller/browser/README.md)。
+
 ## 构建
 
 ```sh
@@ -69,6 +79,7 @@ scripts/build-macos.sh                                    # macOS 控制端
 ```
 host/android/       被控端：应用、引擎、虚拟桌面、内置 Tailscale
 controller/web/     所有控制端共用的控制页面
+controller/browser/ 普通浏览器的设备入口与 Node.js 网关
 controller/core/    共用 Go 核心
 controller/*/       各平台窗口外壳
 design/             标志与共用样式

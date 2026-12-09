@@ -94,6 +94,7 @@
       priv1Title: '账号与数据收集', priv1Body: '不在同一网络时，DD远程 通过你的 Tailscale 账号让设备互相找到；同一 Wi‑Fi 下可以不登录。DD远程 不收集你的画面、操作或个人信息。',
       priv2Title: '设备间端到端加密传输', priv2Body: '画面和操作在 Android 设备与已配对的控制端之间端到端加密传输。',
       priv3Title: '用到的外部网络服务', priv3Body: '跨网连接使用 Tailscale 服务或公共中继来让设备相互找到，服务会处理网络地址。建立直连时，会向公共 STUN 服务器（哔哩哔哩、Cloudflare、Google）查询公网地址，它们看不到画面和操作。',
+      gatewayPrivacyTitle: '网页网关', gatewayPrivacyBody: '配对、密码验证和备用画面连接经过你启动的网关，网关会处理这些数据，并校验 Android 设备的公钥。WebRTC 直连时，画面和操作在浏览器与手机之间传输。',
       priv4Title: '保存在本地的内容', priv4Body: '配对令牌和已信任的安全校验码只保存在你自己的设备上，取消配对或移除信任后立即清除。',
       controllerDevice: '当前控制端',
     },
@@ -186,6 +187,7 @@
       priv1Title: 'Account and data collection', priv1Body: 'On different networks, DD-Remote uses your Tailscale account so your devices can find each other; on the same Wi‑Fi no sign-in is needed. DD-Remote does not collect your screen, input or personal data.',
       priv2Title: 'End-to-end encrypted between your devices', priv2Body: 'Screen video and input are end-to-end encrypted between the Android device and the paired controller.',
       priv3Title: 'External network services used', priv3Body: 'Cross-network connections use Tailscale services or a public relay to help devices find each other. These services process network addresses. To set up a direct connection, public STUN servers (Bilibili, Cloudflare and Google) are asked for public addresses; they never see the screen or input.',
+      gatewayPrivacyTitle: 'Browser gateway', gatewayPrivacyBody: 'Your gateway handles pairing, password checks and fallback traffic. It verifies the Android device’s public key. With a direct WebRTC connection, screen and input travel between the browser and phone.',
       priv4Title: 'Stored locally', priv4Body: 'Pairing tokens and trusted verification codes stay only on your devices and are deleted as soon as you unpair or remove trust.',
       controllerDevice: 'This controller',
     }
@@ -223,6 +225,28 @@
   let appVersion = '';
 
   const $ = id => document.getElementById(id);
+  // The standalone gateway serves these bundled assets at a per-phone URL. The
+  // Android-served page and native frame keep their existing root-relative API.
+  const gatewayPin = window.parent === window ? document.querySelector('meta[name="dd-gateway-pin"]')?.content : '';
+  let gatewaySession = '';
+  try { if (gatewayPin) gatewaySession = sessionStorage.getItem('dd-web-session') || ''; } catch (_) {}
+  const devicePath = path => gatewayPin ? location.pathname.slice(0, -1) + path : path;
+  async function deviceFetch(path, options) {
+    const response = await fetch(devicePath(path), gatewayPin ? {
+      ...options, headers: { ...options?.headers, 'X-DD-Gateway': gatewaySession },
+    } : options);
+    const error = gatewayPin && response.headers.get('X-DD-Gateway-Error');
+    if (['access_required', 'choose_device', 'key_changed', 'certificate_invalid'].includes(error)) {
+      location.replace('/?error=' + error);
+      throw Error(error);
+    }
+    return response;
+  }
+  if (gatewayPin) {
+    const title = document.querySelector('[data-i18n="priv2Title"]'), body = document.querySelector('[data-i18n="priv2Body"]');
+    title.dataset.i18n = 'gatewayPrivacyTitle';
+    body.dataset.i18n = 'gatewayPrivacyBody';
+  }
 
   function applyI18nDOM() {
     const code = resolveLang(langPref);
@@ -273,6 +297,11 @@
   const framed = window.parent !== window;
   const nativeHost = framed ? null : (window.webkit?.messageHandlers?.ddremote || null);
   const inApp = framed || !!nativeHost;
+  const hasDeviceList = inApp || !!gatewayPin;
+  function showDeviceList() {
+    if (gatewayPin) location.assign('/');
+    else tellHost({ type: 'phones' });
+  }
   if (inApp) document.documentElement.classList.add('embedded');
   // A phone or tablet held in the hand: the page behaves like an app there, not a web page (no zoom, no callouts),
   // and its bar is the Android device's own navigation bar.
@@ -410,14 +439,18 @@
   }
   // The pairing token. In the desktop app the app's own page keeps it, per phone, because a framed page's storage
   // is kept apart and may be cleared; in a browser this page keeps it.
-  let token = framed ? '' : (localStorage.getItem('dd-remote-token') || '');
+  const tokenKey = gatewayPin ? 'dd-remote-token:' + gatewayPin : 'dd-remote-token';
+  let token = '';
+  try { if (!framed) token = localStorage.getItem(tokenKey) || ''; } catch (_) {}
   // What the phone gave for its access password. Kept in memory only, so opening the page again asks again.
   let unlockGrant = '';
   function saveToken(value) {
     token = value;
     if (framed) tellHost({ type: 'token', token: value });
-    else if (value) localStorage.setItem('dd-remote-token', value);
-    else localStorage.removeItem('dd-remote-token');
+    else try {
+      if (value) localStorage.setItem(tokenKey, value);
+      else localStorage.removeItem(tokenKey);
+    } catch (_) { /* Memory-only session when storage is unavailable. */ }
   }
   let stopped = false, hasRenderedFrame = false, pictureHoldUntil = 0;
   let pendingJpeg = null, decodingJpeg = false, homeVideoGeneration = 0;
@@ -457,6 +490,7 @@
   }
 
   // What this controller tells the phone about itself when it pairs, so the phone's owner can tell devices apart.
+  if (gatewayPin) setServerPin(gatewayPin);
   // The application supplies its own device details when available.
   let hostDevice = null;
   async function describeDevice() {
@@ -750,15 +784,22 @@
     return { css: `rgb(${r}, ${g}, ${b})`, luma: linear(r) * .2126 + linear(g) * .7152 + linear(b) * .0722 };
   }
 
+  let lastHttpFrameAt = -Infinity;
+  let httpSizeAt = -Infinity;
+  function recentGatewayFrame() {
+    return gatewayPin && !stopped && !engineRecovering && hasRenderedFrame && performance.now() - lastHttpFrameAt < 3500;
+  }
+
   function picturePresented(transport, mode) {
     hasRenderedFrame = true;
+    lastHttpFrameAt = transport === 'http' ? performance.now() : -Infinity;
     frameRecoverySince = 0;
     frameRecoveryRetries = 0;
     wsVideoProbeAt = 0;
     if (localHomeLeaving) finishLeavingHome();
     if (streamBadge.textContent !== mode) streamBadge.textContent = mode;
     setVideoTransport(transport);
-    if (transport !== 'http' && (linkKind !== null || !connOnline)) {
+    if ((transport !== 'http' || gatewayPin) && (linkKind !== null || !connOnline)) {
       setLink(null);
       state(words.connected, true);
       $('error').textContent = '';
@@ -946,7 +987,7 @@
   async function openPhone() {
     let lock = null;
     try {
-      const response = await fetch('/api/lock', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
+      const response = await deviceFetch('/api/lock', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
       if (response.status === 401) { saveToken(''); showPair(); return; }
       if (response.ok) lock = await response.json();
     } catch (_) {}
@@ -965,7 +1006,7 @@
     $('lock-error').textContent = '';
     let coolingDown = false;
     try {
-      const send = () => fetch('/api/unlock', {
+      const send = () => deviceFetch('/api/unlock', {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
         body: JSON.stringify({ password }),
@@ -1042,7 +1083,7 @@
     const headers = { Authorization: 'Bearer ' + requestToken };
     if (requestGrant) headers['X-DD-Unlock'] = requestGrant;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const response = await fetch(path, {
+    const response = await deviceFetch(path, {
       method, headers, signal,
       body: body === undefined ? undefined : JSON.stringify(body),
       cache: 'no-store'
@@ -1081,7 +1122,7 @@
         throw error;
       }
       const body = { code, via, expectedKey: serverPin, device: await describeDevice() };
-      const response = await fetch('/api/pair', {
+      const response = await deviceFetch('/api/pair', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -1759,7 +1800,7 @@
 
   function relink() {
     if (stopped || !token) return;
-    if (!canResumeDirect()) {
+    if (!canResumeDirect() && !recentGatewayFrame()) {
       state(words.disconnected);
       setLink(hasRenderedFrame || wsOpenedOnce ? 'lost' : 'connecting');
     }
@@ -1777,7 +1818,7 @@
   function renderConnPill() {
     const el = $('st-stability'), text = $('st-stability-text');
     if (!el || !text) return;
-    const ok = linkKind === null && !!inputChannel();
+    const ok = linkKind === null && (!!inputChannel() || recentGatewayFrame());
     if (ok) {
       const stab = connectionStability();
       el.className = `status-pill ${stab ? stab.cls : 'ok'}`;
@@ -1817,7 +1858,7 @@
     if (icon) icon.hidden = !(failed || ended);
     $('link-actions').hidden = !showActions;
     const cancelPhones = $('link-cancel-phones');
-    if (cancelPhones) cancelPhones.hidden = !inApp || showActions;
+    if (cancelPhones) cancelPhones.hidden = !hasDeviceList || showActions;
     $('link-retry').textContent = !ended ? words.retry
       : endedReason === 'in_use' ? words.continueUse : endedReason === 'taken_over' ? words.useHere : words.reconnect;
     if (ended) {
@@ -1847,7 +1888,8 @@
 
   function openSocket(path) {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    return new WebSocket(`${proto}//${location.host}${path}`);
+    const url = `${proto}//${location.host}${devicePath(path)}`;
+    return gatewayPin ? new WebSocket(url, 'ddremote.' + gatewaySession) : new WebSocket(url);
   }
 
   function closeVideoSocket() {
@@ -1901,7 +1943,7 @@
   function connectWebSocket() {
     if (stopped || !token) return;
     const resumeSession = canResumeDirect() ? sessionId : undefined;
-    if (resumeSession) closeSignaling();
+    if (resumeSession || recentGatewayFrame()) closeSignaling();
     else closeTransport();
     const socket = openSocket('/ws');
     ws = socket;
@@ -1986,6 +2028,9 @@
     if (code === 4006) { endedByPhone('taken_over', nameInReason(reason)); return; }
     if (canResumeDirect()) {
       closeSignaling();
+    } else if (recentGatewayFrame()) {
+      closeSignaling();
+      scheduleFallbackPoll();
     } else {
       closeTransport();
       streamBadge.textContent = 'HTTP';
@@ -2012,6 +2057,14 @@
       const response = await api('/api/frame', 'GET', undefined, request.signal);
       const blob = await response.blob();
       if (fallbackRequest === request && !stopped && !live() && !canResumeDirect()) {
+        if (gatewayPin && performance.now() - httpSizeAt > 5000) {
+          const status = await (await api('/api/status', 'GET', undefined, request.signal)).json();
+          if (fallbackRequest !== request || stopped || live() || canResumeDirect()) return;
+          if (Number.isInteger(status.width) && status.width > 0 && Number.isInteger(status.height) && status.height > 0) {
+            setDisplaySize(status.width, status.height);
+            httpSizeAt = performance.now();
+          }
+        }
         engineRecovering = false;
         renderJpegBlob(blob, 'http');
       }
@@ -2053,6 +2106,8 @@
 
   function start() {
     stopped = false;
+    lastHttpFrameAt = -Infinity;
+    httpSizeAt = -Infinity;
     wsOpenedOnce = false;
     wsConsecutiveFails = 0;
     reportedBarHeight = 0;
@@ -2110,14 +2165,21 @@
 
   const live = () => ws && ws.readyState === WebSocket.OPEN && wsAuthed;
   window.addEventListener('pagehide', event => {
-    if (!event.persisted) out.send(JSON.stringify({ type: 'session_end' }), live() ? ws : rtcControl());
+    if (!event.persisted || gatewayPin) out.send(JSON.stringify({ type: 'session_end' }), live() ? ws : rtcControl());
+    if (gatewayPin) {
+      stopped = true;
+      unlockGrant = '';
+      closeTransport();
+    }
   });
+  if (gatewayPin) window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
   const sendKeyCode = code => sendWsOrRest({ type: 'key', key: code }, 'key', { key: code });
 
   // ---- touch: every finger is forwarded, with the original timestamps, so pinch and fling feel native.
   const fingers = new Map(); // pointerId -> { slot, x, y }
   let gestureDownTime = 0, edgeCandidate = null;
   let gestureChannel = null;
+  let httpGesture = null;
   const EDGE_PX = 22, EDGE_TRIGGER = 56;
 
   function slotFor(pointerId) {
@@ -2144,6 +2206,7 @@
   }
 
   function cancelActivePointers() {
+    httpGesture = null;
     clearTimeout(pinchTimer);
     pinch = null;
     edgeCandidate = null;
@@ -2183,6 +2246,15 @@
     }
     screen.setPointerCapture(e.pointerId);
     const p = point(e);
+    // HTTP fallback has atomic tap/swipe endpoints. Keep one complete gesture
+    // on that path even if the signaling socket reconnects while it is held.
+    if (httpGesture) { httpGesture.cancelled = true; return; }
+    if (gatewayPin && !inputChannel()) {
+      if (e.isPrimary && recentGatewayFrame() && httpSizeAt !== -Infinity && !screenLocked) {
+        httpGesture = { id: e.pointerId, p, x: e.clientX, y: e.clientY, time: e.timeStamp };
+      }
+      return;
+    }
     if (fingers.size === 0) {
       const box = screen.getBoundingClientRect();
       if (e.pointerType === 'touch') {
@@ -2222,6 +2294,19 @@
   });
 
   function endPointer(e, cancel) {
+    if (httpGesture?.id === e.pointerId) {
+      const start = httpGesture;
+      httpGesture = null;
+      if (cancel || start.cancelled || stopped || screenLocked || (!recentGatewayFrame() && !inputChannel())) return;
+      const duration = Math.round(e.timeStamp - start.time);
+      if (duration < 450 && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 8) {
+        action('tap', start.p);
+      } else {
+        const end = point(e);
+        action('swipe', { x1: start.p.x, y1: start.p.y, x2: end.x, y2: end.y, duration });
+      }
+      return;
+    }
     if (edgeCandidate && edgeCandidate.id === e.pointerId) {
       const c = edgeCandidate;
       edgeCandidate = null;
@@ -2526,7 +2611,10 @@
     const printable = e.key.length === 1 && !ctrlLike && (!e.altKey || isMac);
     if (printable) return; // typed through the input event
     e.preventDefault();
-    if (!inputChannel()) return;
+    if (!inputChannel()) {
+      if (recentGatewayFrame() && !metaOf(e) && !e.repeat) sendKeyCode(code);
+      return;
+    }
     if (!forwardedKeys.has(code)) forwardedKeys.set(code, inputChannel());
     sendKeyEv(code, true, metaOf(e), e.repeat ? 1 : 0, forwardedKeys.get(code));
   });
@@ -2798,6 +2886,7 @@
   statusPill?.addEventListener('click', () => toggleSettings(true, 'sec-connection'));
   $('settings-back')?.addEventListener('click', () => showSettingsPage(SETTINGS_PARENTS[settingsPage] || 'root'));
   $('open-devices')?.addEventListener('click', () => {
+    if (gatewayPin) { showDeviceList(); return; }
     if (!inApp && devices.length === 0) return;
     showSettingsPage('devices');
   });
@@ -2839,7 +2928,7 @@
   async function loadWallpaperThumb(id, img) {
     if (wallpaperThumbs.has(id)) { img.src = wallpaperThumbs.get(id); return; }
     try {
-      const response = await fetch('/api/wallpaper/' + id, { headers: authHeaders(), cache: 'no-store' });
+      const response = await deviceFetch('/api/wallpaper/' + id, { headers: authHeaders(), cache: 'no-store' });
       if (!response.ok) return;
       const url = URL.createObjectURL(await response.blob());
       wallpaperThumbs.set(id, url);
@@ -2910,7 +2999,7 @@
       let blob;
       try { blob = await encodeWallpaper(file); } catch (_) { blob = null; }
       if (!blob) { wallpaperError(words.wpBadImage); return; }
-      const response = await fetch('/api/wallpaper', {
+      const response = await deviceFetch('/api/wallpaper', {
         method: 'POST', headers: authHeaders({ 'Content-Type': 'image/jpeg' }), body: blob, cache: 'no-store'
       });
       if (!response.ok) {
@@ -3174,7 +3263,7 @@
   function renderDevices() {
     $('device-name').textContent = phoneName ? withModel(phoneName, phoneModel) : words.thisPhone;
     const openChev = $('open-devices-chev'), openBtn = $('open-devices');
-    const canBrowse = inApp || devices.length > 0;
+    const canBrowse = hasDeviceList || devices.length > 0;
     if (openChev) openChev.hidden = !canBrowse;
     if (openBtn) openBtn.disabled = !canBrowse;
 
@@ -3277,7 +3366,7 @@
     showStats();
     updateQuality();
   });
-  $('all-phones').addEventListener('click', () => tellHost({ type: 'phones' }));
+  $('all-phones').addEventListener('click', showDeviceList);
   $('link-retry').addEventListener('click', () => {
     if (linkKind === 'ended') {
       takeover = endedReason !== 'phone';
@@ -3286,13 +3375,13 @@
     }
     linkKind = null; setLink('connecting'); connectWebSocket();
   });
-  $('link-phones').hidden = !inApp;
-  $('pair-phones').hidden = !inApp;
-  $('lock-phones').hidden = !inApp;
+  $('link-phones').hidden = !hasDeviceList;
+  $('pair-phones').hidden = !hasDeviceList;
+  $('lock-phones').hidden = !hasDeviceList;
   const allPhonesRow = $('all-phones-row');
   if (allPhonesRow) {
-    allPhonesRow.hidden = !inApp;
-    allPhonesRow.addEventListener('click', () => { toggleSettings(false); tellHost({ type: 'phones' }); });
+    allPhonesRow.hidden = !hasDeviceList;
+    allPhonesRow.addEventListener('click', () => { toggleSettings(false); showDeviceList(); });
   }
 
   // ---- lock: hides the picture and stops all input until unlocked. A device with an access password asks for it
@@ -3347,10 +3436,10 @@
     }, true);
   }
   updateLockButton();
-  $('link-cancel-phones')?.addEventListener('click', () => tellHost({ type: 'phones' }));
-  $('lock-phones').addEventListener('click', () => tellHost({ type: 'phones' }));
-  $('pair-phones').addEventListener('click', () => tellHost({ type: 'phones' }));
-  $('link-phones').addEventListener('click', () => tellHost({ type: 'phones' }));
+  $('link-cancel-phones')?.addEventListener('click', showDeviceList);
+  $('lock-phones').addEventListener('click', showDeviceList);
+  $('pair-phones').addEventListener('click', showDeviceList);
+  $('link-phones').addEventListener('click', showDeviceList);
   // ---- the virtual desktop, drawn here: while the Android device shows its virtual home, this page draws the same
   // desktop from the app list, the wallpaper and the device's name, sharp at any network quality, and the phone sends
   // no video. Tapping an app launches it there; its first picture replaces this copy. The list is fetched again only
@@ -3908,7 +3997,14 @@
 
 
   const begin = () => { if (token) openPhone(); else showPair(); };
-  if (!framed) begin();
+  if (gatewayPin) {
+    deviceFetch('/ready', { cache: 'no-store' }).then(response => {
+      if (response.ok) begin();
+      else location.replace('/');
+    }).catch(error => {
+      if (!['access_required', 'choose_device'].includes(error.message)) location.replace('/');
+    });
+  } else if (!framed) begin();
   else {
     // Wait for the app's page to hand over this phone's token; without one, ask for a pairing code.
     let begun = false;
